@@ -94,8 +94,50 @@ class TextExtractionTest {
         assertLineMatches(manifest.lines[0], lines[0], assetName)
     }
 
+    @Test
+    fun allSevenFixtures_matchManifestLineCountsTextAndOrigins() {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        for (assetName in ALL_FIXTURES) {
+            val manifest = readManifest(assets, assetName)
+            val layout = extractPage(assets, assetName)
+
+            if (assetName == SCAN_ONLY_FIXTURE) {
+                assertTrue(
+                    "$assetName: empty sidecar was not read",
+                    manifest.lines.isEmpty(),
+                )
+                assertTrue(
+                    "$assetName: expected Empty layout, got ${layout::class.simpleName}",
+                    layout is PageTextLayout.Empty,
+                )
+                continue
+            }
+
+            assertTrue("$assetName: manifest must not be empty", manifest.lines.isNotEmpty())
+            assertTrue(
+                "$assetName: expected Ready layout, got ${layout::class.simpleName}",
+                layout is PageTextLayout.Ready,
+            )
+            val lines = (layout as PageTextLayout.Ready).layout.reducedLines
+            assertEquals("$assetName: reduced line count", manifest.lines.size, lines.size)
+            manifest.lines.zip(lines).forEach { (expected, actual) ->
+                assertLineMatches(expected, actual, assetName)
+            }
+        }
+    }
+
     private companion object {
         const val MANIFEST_SUFFIX = ".expected.json"
         const val ORIGIN_TOLERANCE_PT = 0.5f
+        const val SCAN_ONLY_FIXTURE = "scan_only.pdf"
+        val ALL_FIXTURES = listOf(
+            "fragmented_runs.pdf",
+            "two_columns.pdf",
+            "table.pdf",
+            "list_bulleted.pdf",
+            "list_lettered.pdf",
+            "justified.pdf",
+            SCAN_ONLY_FIXTURE,
+        )
     }
 }
