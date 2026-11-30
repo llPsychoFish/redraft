@@ -16,7 +16,7 @@ import com.redraft.pdfcore.PdfRect
 import com.redraft.pdfcore.PdfViewportTransform
 import com.redraft.pdfcore.selection.TapTolerance
 import com.redraft.pdfcore.selection.groupBlocks
-import kotlin.coroutines.coroutineContext
+import kotlin.system.measureTimeMillis
 import kotlin.math.roundToInt
 import com.redraft.pdfcore.selection.hitTest
 import com.redraft.pdfcore.selection.pageTextLayout
@@ -442,6 +442,9 @@ class PdfViewerViewModel(
     // - pageTextStates: the last known state per page.
     // - extractionJobs: the in-flight extraction per page — a second tap
     //   awaits the existing job instead of starting a second extraction.
+    private val _renderVersions = mutableMapOf<Int, MutableStateFlow<Int>>()
+    fun renderVersionFlow(pageIndex: Int): StateFlow<Int> =
+        _renderVersions.getOrPut(pageIndex) { MutableStateFlow(0) }.asStateFlow()
     private val textLayoutCache = LinkedHashMap<Int, com.redraft.pdfcore.selection.TextPageLayout>(16, 0.75f, true)
     private val pageTextStates = mutableMapOf<Int, PageTextState>()
     private val extractionJobs = mutableMapOf<Int, Job>()
@@ -1094,6 +1097,7 @@ class PdfViewerViewModel(
 
         viewModelScope.launch {
             try {
+                val totalStart = clock()
                 val fontHandle = when {
                     fallbackDecision == FontFallbackDecision.USE_BUNDLED_FALLBACK -> {
                         fontCache.getOrPut(newFontName) {
@@ -1158,6 +1162,7 @@ class PdfViewerViewModel(
                     originalColor = editor.textColor,
                 )
 
+                val editLineStart = clock()
                 val outcome = engine.editLine(
                     handle = handle,
                     pageIndex = selection.pageIndex,
@@ -1173,7 +1178,9 @@ class PdfViewerViewModel(
                     matrix = cmd.matrix,
                     forceReplace = formattingChanged,
                 )
+                val editLineMs = clock() - editLineStart
                 Log.d(TAG_EDIT, "apply: editLine -> $outcome")
+                Log.d(TAG_EDIT, "step=apply:editLine elapsed=${editLineMs}ms")
                 val path = if (formattingChanged) "replacement" else "in-place"
                 when (outcome) {
                     com.redraft.pdfedit.LineEditOutcome.OK -> Unit
@@ -1228,7 +1235,14 @@ class PdfViewerViewModel(
                 }
 
                 val tempFile = createTempEditFile()
-                if (!engine.saveAsCopy(handle, tempFile.absolutePath)) {
+                val saveStart = clock()
+                val saved = engine.saveAsCopy(handle, tempFile.absolutePath)
+                val saveMs = clock() - saveStart
+                Log.d(
+                    TAG_EDIT,
+                    "step=apply:saveCopy elapsed=${saveMs}ms size=${tempFile.length()}B",
+                )
+                if (!saved) {
                     failEdit(
                         com.redraft.ui.viewer.EditorEditFailure.SAVE_FAILED,
                         "saveAsCopy returned false",
@@ -1247,17 +1261,25 @@ class PdfViewerViewModel(
                 val bucket = scaleBucketForZoom(_uiState.value.zoom)
                 val dimensions = renderedDimensionsFor(pageIndex, bucket)
 
+                // FIX (Task 1a): empty the edited page's caches BEFORE the new
+                // handle is published, so Compose cannot grab the OLD bitmap
+                // when the handle swaps. The render version forces the page to
+                // re-read the cache once the new bitmap is stored.
+                invalidateEditedPage(pageIndex)
+
+                val reopenStart = clock()
                 val reopenError = try {
-                    reopenRenderingDocument(tempFile)
+                    reopenRenderingDocument(tempFile, pageIndex)
                     null
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {
                     e
                 }
+                val reopenMs = clock() - reopenStart
                 Log.d(
                     TAG_EDIT,
-                    "apply: reopen -> ${if (reopenError == null) "ok pages=${_uiState.value.pageCount}" else "failed: ${reopenError.message}"}",
+                    "step=apply:reopen elapsed=${reopenMs}ms result=${if (reopenError == null) "ok pages=${_uiState.value.pageCount}" else "failed: ${reopenError.message}"}",
                 )
                 if (reopenError != null) {
                     failEdit(
@@ -1278,8 +1300,10 @@ class PdfViewerViewModel(
                 // Closing earlier is what made a correct edit look like it had
                 // vanished: the panel disappeared while the old bitmap was
                 // still on screen.
+                val reRenderStart = clock()
                 val reRendered = awaitReRenderedPage(pageIndex, bucket, dimensions)
-                Log.d(TAG_EDIT, "apply: re-render -> $reRendered")
+                val reRenderMs = clock() - reRenderStart
+                Log.d(TAG_EDIT, "step=apply:page-render elapsed=${reRenderMs}ms result=$reRendered")
                 if (!reRendered) {
                     failEdit(
                         com.redraft.ui.viewer.EditorEditFailure.RERENDER_FAILED,
@@ -1298,6 +1322,7 @@ class PdfViewerViewModel(
                 _futureFlow.value = emptyList()
                 endEditSession()
                 _editorState.value = null
+                Log.d(TAG_EDIT, "step=apply:total elapsed=${clock() - totalStart}ms")
             } catch (e: Throwable) {
                 Log.w(TAG_EDIT, "apply failed", e)
                 failEdit(
@@ -1405,7 +1430,8 @@ class PdfViewerViewModel(
         if (!engine.saveAsCopy(handle, tempFile.absolutePath)) {
             throw IllegalStateException("SaveAsCopy returned false")
         }
-        reopenRenderingDocument(tempFile)
+        invalidateEditedPage(cmd.pageIndex)
+        reopenRenderingDocument(tempFile, cmd.pageIndex)
         triggerReRender(cmd.pageIndex)
     }
 
@@ -1423,7 +1449,7 @@ class PdfViewerViewModel(
         return file
     }
 
-    private suspend fun reopenRenderingDocument(tempFile: java.io.File) {
+    private suspend fun reopenRenderingDocument(tempFile: java.io.File, pageIndex: Int) {
         val handle = currentHandle ?: return
         val uri = currentUri ?: return
 
@@ -1471,24 +1497,31 @@ class PdfViewerViewModel(
         _handle.value = newHandle
         currentUri = tempFile.toURI().toString()
         
-        // Update page metadata for new document
-        val pageSizes = withContext(ioDispatcher) {
-            (0 until newHandle.pageCount).map { index ->
-                newHandle.pageSize(index)
-            }
-        }
+        // Update page metadata for the NEW document. Only the edited page's
+        // size can have changed; keep the other pages' sizes instead of
+        // re-querying every page (Task 3b).
+        val editedSize = withContext(ioDispatcher) { newHandle.pageSize(pageIndex) }
+        val pageSizes = _uiState.value.pageSizes.toMutableList()
+        val existingIdx = pageSizes.indexOfFirst { it.pageIndex == pageIndex }
+        if (existingIdx >= 0) pageSizes[existingIdx] = editedSize
+        else pageSizes.add(editedSize)
         _uiState.update { it.copy(pageCount = newHandle.pageCount, pageSizes = pageSizes) }
         
         // Rotation oracle for new document will be recreated by PdfViewerScreen on next render
     }
 
-    private fun triggerReRender(pageIndex: Int) {
+    /** Empties every cached bitmap/thumbnail/layout for the edited page, all buckets. */
+    private fun invalidateEditedPage(pageIndex: Int) {
         pageBitmapCache.invalidatePage(pageIndex)
         thumbnailCache.invalidate(pageIndex)
         textLayoutCache.remove(pageIndex)
         blockIdsByPage.remove(pageIndex)
         _blockIdsByPage.value = blockIdsByPage.toMap()
-        // Kick off render for visible pages (existing mechanism handles this)
+    }
+
+    private fun triggerReRender(pageIndex: Int) {
+        invalidateEditedPage(pageIndex)
+        _renderVersions.getOrPut(pageIndex) { MutableStateFlow(0) }.update { it + 1 }
         // The cross-fade will be triggered when PageBitmapCache detects invalidated page
         // Reselection will be triggered via LaunchedEffect in PdfViewerScreen observing textLayoutCache
     }
@@ -1534,7 +1567,10 @@ class PdfViewerViewModel(
             }
         }.getOrNull() ?: return@withTimeoutOrNull false
         if (bitmap.width <= 0 || bitmap.height <= 0) return@withTimeoutOrNull false
-        pageBitmapCache.put(PageKey(pageIndex, bucket), bitmap)
+        // Tag the bitmap with the render version that produced it so a stale
+        // bitmap from a previous handle/version is never mistaken for fresh.
+        val version = _renderVersions.getOrPut(pageIndex) { MutableStateFlow(0) }.value
+        pageBitmapCache.put(PageKey(pageIndex, bucket), bitmap, version)
         true
     } ?: false
 

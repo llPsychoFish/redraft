@@ -22,6 +22,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -245,6 +246,7 @@ fun PdfViewerScreen(
                     key = { it },
                     contentType = { "pdf-page" },
                 ) { pageIndex ->
+                    val renderVersion by viewModel.renderVersionFlow(pageIndex).collectAsState(initial = 0)
                     PdfPageItem(
                         pageIndex = pageIndex,
                         pageCount = uiState.pageCount,
@@ -257,6 +259,7 @@ fun PdfViewerScreen(
                         tapTolerance = tapTolerance,
                         editMode = editMode,
                         viewModel = viewModel,
+                        renderVersion = renderVersion,
                         onTap = { tapScreen, pageIdx, viewport, transform, tolerance ->
                             viewModel.onTap(tapScreen, pageIdx, viewport, transform, tolerance)
                         },
@@ -480,6 +483,7 @@ private fun PdfPageItem(
     tapTolerance: TapTolerance,
     editMode: Boolean,
     viewModel: PdfViewerViewModel,
+    renderVersion: Int,
     onTap: (PdfPoint, Int, ViewportState, PdfViewportTransform, TapTolerance) -> Unit,
     onDoubleTapSelectedLine: () -> Unit,
     modifier: Modifier = Modifier,
@@ -491,8 +495,8 @@ private fun PdfPageItem(
     // a gesture: a re-render only happens once the pinch settles, so crossing a
     // bucket boundary must NOT drop the bitmap (that blanked the page to the
     // grey placeholder mid-pinch).
-    var rendered by remember(pageIndex, handle) {
-        val cached = cache.acquire(PageKey(pageIndex, liveBucket))
+    var rendered by remember(pageIndex, handle, renderVersion) {
+        val cached = cache.acquire(PageKey(pageIndex, liveBucket), renderVersion)
         mutableStateOf(cached?.let { RenderedPage(it, liveBucket) })
     }
     // Keyed on the HANDLE as well as the page (02-REVIEW CR-02). A Lazy item
@@ -575,7 +579,7 @@ private fun PdfPageItem(
     //
     // `rendered` is deliberately NOT an effect key: setting it must not
     // re-trigger the effect (the guard below already handles the no-op case).
-    LaunchedEffect(handle, pageIndex, renderTick, transform) {
+    LaunchedEffect(handle, pageIndex, renderVersion, renderTick, transform) {
         val current = handle ?: return@LaunchedEffect
         val target = scaleBucketForZoom(zoom)
         if (rendered?.bucket == target) return@LaunchedEffect

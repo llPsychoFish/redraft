@@ -929,6 +929,46 @@ class PdfViewerViewModelTest {
     }
 
     @Test
+    fun first_apply_bumps_render_version_and_closes_only_after_render() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Boolean>()
+        val engine = FakeEditingEngine()
+        val vm = viewModel(
+            recents = FakeRecents(),
+            opener = { Result.success(FakeHandle(1, "doc", mutableListOf())) },
+            extractor = { _, _ -> PageTextLayout.Ready(textLayout()) },
+            engine = engine,
+            renderer = EditedPageRenderer { _, _, _ -> gate.await(); true },
+        )
+        vm.open("uri")
+        advanceUntilIdle()
+        vm.setEditMode(true)
+        vm.updateSelection(selectionFor("H"))
+        vm.attachEditingSessionForTest(engine, EditingHandle(1))
+        vm.onEditText()
+        advanceUntilIdle()
+
+        assertNotNull("editor opened", vm.editorState.value)
+
+        val versionBefore = vm.renderVersionFlow(0).value
+        vm.onApplyEdit("J")
+        runCurrent()
+
+        // The renderer gate is held: the editor must stay open until the new
+        // pixels exist.
+        assertNotNull("panel stays open while render is pending", vm.editorState.value)
+        assertTrue("Apply spinner keeps running", vm.editorState.value?.applyInProgress ?: false)
+
+        gate.complete(true)
+        advanceUntilIdle()
+
+        // New bitmap stored: render version bumps and the editor closes at the
+        // same moment the new pixels are on screen (no second render).
+        assertTrue("render version bumped after new bitmap stored", vm.renderVersionFlow(0).value > versionBefore)
+        assertNull("editor closes once new pixels visible", vm.editorState.value)
+        assertEquals(1, vm.pastCommands.value.size)
+    }
+
+    @Test
     fun a_failed_re_render_keeps_the_editor_open_with_an_error() = runTest(dispatcher) {
         val engine = FakeEditingEngine()
         val vm = viewModel(
