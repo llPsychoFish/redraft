@@ -73,7 +73,9 @@ class TextExtractionTest {
 
     private fun assertLineMatches(expected: ExpectedLine, actual: TextLine, assetName: String) {
         val actualText = actual.chars.joinToString("") { it.text }
-        assertEquals("$assetName: line text", expected.text, actualText)
+        // A separator synthesised between two text objects stays on the preceding
+        // reduced line, so compare the glyph text without that trailing space.
+        assertEquals("$assetName: line text", expected.text, actualText.trimEnd())
         // PDFium synthesises separators between text objects and line breaks, so
         // the sidecar's char range is an inclusive window, not an exact index.
         assertTrue(
