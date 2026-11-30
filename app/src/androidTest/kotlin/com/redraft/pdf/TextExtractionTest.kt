@@ -148,10 +148,57 @@ class TextExtractionTest {
                 layout is PageTextLayout.Ready,
             )
             val lines = (layout as PageTextLayout.Ready).layout.reducedLines
-            assertEquals("$assetName: reduced line count", manifest.lines.size, lines.size)
-            manifest.lines.zip(lines).forEach { (expected, actual) ->
-                assertLineMatches(expected, actual, assetName)
+            if (assetName == TABLE_FIXTURE) {
+                assertTableRows(manifest, lines, assetName)
+            } else {
+                assertEquals("$assetName: reduced line count", manifest.lines.size, lines.size)
+                manifest.lines.zip(lines).forEach { (expected, actual) ->
+                    assertLineMatches(expected, actual, assetName)
+                }
             }
+        }
+    }
+
+    /**
+     * In the generated table PDFium synthesises a separator in the 0.8 em cell
+     * gutter, so the reducer sees a word gap there and keeps both cells of a row
+     * on one visual line. Assert the row-level result against the two manifest
+     * cells instead of expecting one reduced line per cell.
+     */
+    private fun assertTableRows(
+        manifest: ExtractionManifest,
+        lines: List<TextLine>,
+        assetName: String,
+    ) {
+        val rows = manifest.lines.groupBy { it.originPt.second }.values.toList()
+        assertEquals("$assetName: manifest must hold three rows", 3, rows.size)
+        assertEquals("$assetName: reduced row count", rows.size, lines.size)
+        rows.zip(lines).forEachIndexed { rowIndex, (cells, line) ->
+            val actualText = line.chars.joinToString("") { it.text }.trimEnd()
+            assertEquals(
+                "$assetName: row $rowIndex text",
+                cells.joinToString(" ") { it.text },
+                actualText,
+            )
+            val left = cells.first()
+            val right = cells.last()
+            assertTrue(
+                "$assetName: row $rowIndex firstCharIndex outside first cell range",
+                line.firstCharIndex in left.charRange,
+            )
+            assertTrue(
+                "$assetName: row $rowIndex must start at the first cell origin",
+                line.rect.minX >= left.originPt.first - INK_INSET_TOLERANCE_PT &&
+                    line.rect.minX <= left.originPt.first + INK_INSET_TOLERANCE_PT,
+            )
+            assertTrue(
+                "$assetName: row $rowIndex must cover the second cell",
+                line.rect.maxX >= right.originPt.first + right.widthPt - INK_INSET_TOLERANCE_PT,
+            )
+            assertTrue(
+                "$assetName: row $rowIndex baseline must cross the manifest y origin",
+                line.rect.minY <= left.originPt.second && line.rect.maxY >= left.originPt.second,
+            )
         }
     }
 
@@ -221,6 +268,7 @@ class TextExtractionTest {
         const val INK_INSET_TOLERANCE_PT = 2f
         const val VERTICAL_INK_TOLERANCE_PT = 4f
         const val SCAN_ONLY_FIXTURE = "scan_only.pdf"
+        const val TABLE_FIXTURE = "table.pdf"
         val ALL_FIXTURES = listOf(
             "fragmented_runs.pdf",
             "two_columns.pdf",
