@@ -294,7 +294,7 @@ sealed interface PageTextState {
     /** The page's text was extracted: [layout] holds the plain-data lines. */
     data class Ready(val layout: com.redraft.pdfcore.selection.TextPageLayout) : PageTextState
 
-    /** Extraction is in flight — a tap waits for it, up to one second (D-29). */
+    /** Extraction is in flight — a tap waits for it to finish (D-29). */
     data object Loading : PageTextState
 
     /** The page has no extractable text at all (D-30). */
@@ -325,7 +325,11 @@ enum class ViewerMessage {
     /** "This text cannot be edited" — the selected line is vertical or RTL. */
     LineNotEditable,
 
-    /** "This page's text is still loading" — extraction is missing or failed. */
+    /**
+     * "This page's text is still loading" — a tap is waiting for the page's
+     * extraction (D-29), or the editor was asked to open before the layout was
+     * available.
+     */
     PageTextNotReady,
 
     /** "Editing is not available on this device" — the native module is missing. */
@@ -335,8 +339,13 @@ enum class ViewerMessage {
     EditTargetAmbiguous,
 }
 
-/** How long a tap waits for an in-flight extraction before it is dropped (D-29). */
-const val EXTRACTION_WAIT_MS = 1_000L
+/**
+ * How long a tap waits for an in-flight page-text extraction before a "still
+ * loading" hint is shown (D-29). The tap itself always waits for the extraction
+ * to finish — this only gates the cosmetic hint, so a page that extracts
+ * instantly never flashes it.
+ */
+const val LOADING_HINT_DELAY_MS = 400L
 
 /**
  * How long Apply waits for the edited page to be re-rendered from the saved
@@ -467,6 +476,9 @@ class PdfViewerViewModel(
     // Rate limiting (D-31): one message per page per visit.  The marker is
     // cleared when the visible page changes.
     private var lastMessagePageIndex: Int? = null
+    // The "still loading" hint (D-29) carries its OWN marker so it can never
+    // swallow the page's settled outcome message (no text / could not read).
+    private var lastLoadingHintPageIndex: Int? = null
     private var lastVisiblePageIndex: Int? = null
 
     // Editor panel state (D-301): draft text, caret, showing, target line ref
@@ -527,8 +539,8 @@ class PdfViewerViewModel(
      * In READ mode the tap is ignored: it toggles the viewer chrome instead
      * (D-19).  In EDIT mode the page's text is extracted lazily on first tap
      * (D-28); a tap that arrives while the extraction is still running waits
-     * for it for at most [EXTRACTION_WAIT_MS] and is dropped silently when
-     * that timeout expires (D-29).
+     * for it to FINISH — it is never dropped on a timer — and the reader is
+     * told once per visit that the page is still loading (D-29).
      *
      * @param tapScreen screen-space tap point (y-down pixels).
      * @param pageIndex the page that was tapped.
@@ -585,16 +597,22 @@ class PdfViewerViewModel(
 
                 PageTextState.Failed -> emitMessage(ViewerMessage.CouldNotReadText, pageIndex)
 
-                // Still loading after the timeout: the tap is dropped — no
-                // selection change and no message (D-29).
+                // Reached only when the extraction was CANCELLED (its page left
+                // the viewport) before it settled — nothing to select, no message.
                 PageTextState.Loading -> Unit
             }
         }
     }
 
     /**
-     * The page's text, waiting at most [EXTRACTION_WAIT_MS] for an in-flight
-     * extraction (D-28, D-29).
+     * The page's text, waiting for an in-flight extraction to FINISH (D-28, D-29).
+     *
+     * The first tap after Edit mode warms a page has to wait for the extraction,
+     * which on a real device can run well past a second. The tap is never
+     * abandoned on a timer — it parks here until the extraction settles. The old
+     * one-second cap silently dropped those taps, which read as "the first few
+     * taps do nothing". Now a wait longer than [LOADING_HINT_DELAY_MS] shows a
+     * [ViewerMessage.PageTextNotReady] hint, at most once per page visit.
      *
      * A second tap on the same page awaits the EXISTING job — it never starts
      * a second extraction.
@@ -607,13 +625,16 @@ class PdfViewerViewModel(
 
         val job = extractionJobs[pageIndex] ?: startExtraction(pageIndex, handle)
 
-        val finished = withTimeoutOrNull(EXTRACTION_WAIT_MS) {
+        // The tap ALWAYS waits for the extraction; the hint is purely cosmetic,
+        // so a page that extracts instantly (Empty/Failed) never flashes it.
+        val settled = withTimeoutOrNull(LOADING_HINT_DELAY_MS) {
             job.join()
             true
         } ?: false
-
-        // Timed out: the tap is dropped silently (D-29).
-        if (!finished) return PageTextState.Loading
+        if (!settled) {
+            emitLoadingHint(pageIndex)
+            job.join()
+        }
 
         return pageTextStates[pageIndex] ?: PageTextState.Loading
     }
@@ -717,6 +738,17 @@ class PdfViewerViewModel(
     }
 
     /**
+     * Tells the reader, at most once per page visit, that a tap is waiting for
+     * the page's text extraction to finish (D-29). Rate-limited on its own
+     * marker so it never swallows the page's settled outcome message.
+     */
+    private fun emitLoadingHint(pageIndex: Int) {
+        if (lastLoadingHintPageIndex == pageIndex) return
+        lastLoadingHintPageIndex = pageIndex
+        _messages.tryEmit(ViewerMessage.PageTextNotReady)
+    }
+
+    /**
      * The pages currently on screen (D-28).
      *
      * A page that leaves the viewport has its extraction job cancelled and its
@@ -732,6 +764,7 @@ class PdfViewerViewModel(
         if (visiblePage != lastVisiblePageIndex) {
             lastVisiblePageIndex = visiblePage
             lastMessagePageIndex = null
+            lastLoadingHintPageIndex = null
         }
 
         // Cancel the extraction of every page that left the screen.

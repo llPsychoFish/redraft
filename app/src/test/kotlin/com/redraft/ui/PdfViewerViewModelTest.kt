@@ -461,7 +461,7 @@ class PdfViewerViewModelTest {
     }
 
     @Test
-    fun a_tap_still_pending_after_one_second_is_dropped_without_a_selection_change() = runTest(dispatcher) {
+    fun a_tap_is_never_dropped_and_the_loading_hint_is_sent_once_per_visit() = runTest(dispatcher) {
         val gate = CompletableDeferred<PageTextLayout>()
         val received = mutableListOf<ViewerMessage>()
         val vm = viewModel(
@@ -474,19 +474,32 @@ class PdfViewerViewModelTest {
 
         vm.onTap(tapOnText, 0, viewport, transform, tolerance)
         runCurrent()
+        // Still extracting: the tap is parked — not dropped — and no hint is
+        // shown yet, because a quick extraction must not flash one.
         assertNull(vm.selectionState.value)
+        assertEquals(0, received.count { it == ViewerMessage.PageTextNotReady })
 
-        // One second of virtual time passes with the extraction still running.
-        advanceTimeBy(EXTRACTION_WAIT_MS)
+        // The wait passes the hint threshold: the reader is told once.
+        advanceTimeBy(LOADING_HINT_DELAY_MS * 2)
         runCurrent()
+        assertEquals(1, received.count { it == ViewerMessage.PageTextNotReady })
 
-        assertNull("the tap must be dropped, with no selection change", vm.selectionState.value)
-        assertTrue("a dropped tap must not produce a message", received.isEmpty())
+        // Further taps while the extraction runs do NOT repeat the hint.
+        vm.onTap(tapOnText, 0, viewport, transform, tolerance)
+        vm.onTap(tapOnText, 0, viewport, transform, tolerance)
+        runCurrent()
+        assertEquals(1, received.count { it == ViewerMessage.PageTextNotReady })
 
-        // The extraction may still finish later — the tap was already dropped.
+        // The extraction finishes well past the old one-second cap: the parked
+        // taps must still select, proving none of them were dropped.
+        advanceTimeBy(5_000)
         gate.complete(PageTextLayout.Ready(textLayout()))
         runCurrent()
-        assertNull(vm.selectionState.value)
+
+        assertNotNull(
+            "a tap that waited longer than a second must still select",
+            vm.selectionState.value,
+        )
     }
 
     @Test
