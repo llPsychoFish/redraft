@@ -11,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -124,6 +125,67 @@ class TextExtractionTest {
                 assertLineMatches(expected, actual, assetName)
             }
         }
+    }
+
+    @Test
+    fun twoColumns_separatesColumnsAndScanOnlyReturnsEmpty() {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+
+        // A green result must be backed by sidecars that were actually parsed.
+        for (assetName in ALL_FIXTURES) {
+            if (assetName == SCAN_ONLY_FIXTURE) continue
+            val manifest = readManifest(assets, assetName)
+            assertTrue(
+                "$assetName: text-bearing manifest is empty — sidecar was not read",
+                manifest.lines.isNotEmpty() && manifest.lines.first().text.isNotBlank(),
+            )
+        }
+
+        val twoColumns = "two_columns.pdf"
+        val manifest = readManifest(assets, twoColumns)
+        val xOrigins = manifest.lines.map { it.originPt.first }.distinct().sorted()
+        assertEquals("$twoColumns: expected exactly two column x origins", 2, xOrigins.size)
+        val leftOrigin = xOrigins[0]
+        val rightOrigin = xOrigins[1]
+        val columnBoundary = (leftOrigin + rightOrigin) / 2f
+
+        val layout = extractPage(assets, twoColumns)
+        assertTrue(
+            "$twoColumns: expected Ready layout, got ${layout::class.simpleName}",
+            layout is PageTextLayout.Ready,
+        )
+        val lines = (layout as PageTextLayout.Ready).layout.reducedLines
+        assertEquals("$twoColumns: reduced line count", manifest.lines.size, lines.size)
+        var leftLines = 0
+        var rightLines = 0
+        for (line in lines) {
+            val isLeft = line.rect.minX < columnBoundary
+            val origin = if (isLeft) leftOrigin else rightOrigin
+            assertEquals(
+                "$twoColumns: line origin must fall in exactly one manifest x band",
+                origin,
+                line.rect.minX,
+                ORIGIN_TOLERANCE_PT,
+            )
+            assertFalse(
+                "$twoColumns: a reduced line spans both column bands",
+                isLeft && line.rect.maxX > columnBoundary,
+            )
+            if (isLeft) leftLines++ else rightLines++
+        }
+        assertTrue("$twoColumns: left column lost its lines", leftLines > 0)
+        assertTrue("$twoColumns: right column lost its lines", rightLines > 0)
+
+        val scanManifest = readManifest(assets, SCAN_ONLY_FIXTURE)
+        assertTrue(
+            "$SCAN_ONLY_FIXTURE: empty sidecar was not read",
+            scanManifest.lines.isEmpty(),
+        )
+        val scanLayout = extractPage(assets, SCAN_ONLY_FIXTURE)
+        assertTrue(
+            "$SCAN_ONLY_FIXTURE: expected Empty layout, got ${scanLayout::class.simpleName}",
+            scanLayout is PageTextLayout.Empty,
+        )
     }
 
     private companion object {
