@@ -1150,7 +1150,11 @@ class PdfViewerViewModel(
             return
         }
         val fragment = line.fragment
-        val rect = line.rect
+        // Expand the line rect so edge text objects (whose object bounds may
+        // extend past the char-box union by a few points of side-bearing) are
+        // not dropped by the native 60%-area-inside test. Must match the rect
+        // used by openEditorForSelection() so the editor shows what Apply hits.
+        val rect = expandedEditRect(line)
 
         // Determine the font for this edit.
         val fontName = fragment.style.fontName ?: ""

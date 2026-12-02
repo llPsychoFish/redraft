@@ -1086,6 +1086,37 @@ class PdfViewerViewModelTest {
     }
 
     @Test
+    fun expandedEditRect_growsByFractionOfFontSize_withoutSwappingAxes() {
+        // Regression for the "No text objects on the line" failure: the native
+        // engine keeps a text object only when >=60% of its own bounds lies in
+        // the supplied rect. The char-box union can be tighter than the object
+        // bounds, so the rect is expanded by 0.5em horizontally and 0.25em
+        // vertically before it reaches the engine.
+        val fontSize = 12f
+        val chars = listOf(
+            CharBox(0, "H", PdfRect(100f, 700f, 110f, 712f), fontSize),
+            CharBox(1, "i", PdfRect(110f, 700f, 115f, 712f), fontSize),
+        )
+        val line = TextLine(
+            chars = chars,
+            rect = PdfRect(100f, 700f, 115f, 712f),
+            fragment = TextFragment(chars, TextStyle(fontSizePt = fontSize, baselineY = 700f)),
+        )
+
+        val r = expandedEditRect(line)
+        val padX = 0.5f * fontSize  // 6f
+        val padY = 0.25f * fontSize // 3f
+
+        assertEquals("minX grown by 0.5em", 100f - padX, r.minX, 0.001f)
+        assertEquals("maxX grown by 0.5em", 115f + padX, r.maxX, 0.001f)
+        assertEquals("minY grown by 0.25em", 700f - padY, r.minY, 0.001f)
+        assertEquals("maxY grown by 0.25em", 712f + padY, r.maxY, 0.001f)
+        // Y stays below X in PDF space: no accidental top/bottom swap.
+        assertTrue("y axis preserved (bottom < top)", r.minY < r.maxY)
+        assertTrue("x axis preserved (left < right)", r.minX < r.maxX)
+    }
+
+    @Test
     fun documentGeneration_incrementsOnOpen_andEditedPageGeometryIsNull() = runTest(dispatcher) {
         val vm = viewModel(
             recents = FakeRecents(),
