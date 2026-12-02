@@ -202,6 +202,38 @@ internal fun editableLineText(line: com.redraft.pdfcore.selection.TextLine): Str
     return builder.toString().trim()
 }
 
+/**
+ * The line rectangle, slightly expanded before it is handed to the native
+ * editing engine.
+ *
+ * The selection rect is the union of PDFium **character boxes**
+ * (`FPDFText_GetCharBox`), which are the tight glyph bounding boxes. The native
+ * engine collects the line's text **objects** by testing how much of each
+ * object's own bounds (`FPDFPageObj_GetBounds`) falls inside the rect — an
+ * object is kept only when at least 60 % of its area is inside. Object bounds
+ * can extend a little past the glyph boxes (font metrics, side-bearings,
+ * whitespace), so a tight rect occasionally drops an edge object. The result is
+ * `TARGET_NOT_FOUND` (no objects) or `PIECES_DO_NOT_ADD_UP` (one object missing
+ * from the joined text).
+ *
+ * Expanding by a fraction of the line's font size closes that gap without
+ * pulling in the neighbouring line.
+ */
+internal fun expandedEditRect(line: com.redraft.pdfcore.selection.TextLine): com.redraft.pdfcore.PdfRect {
+    val fontSize = line.fragment.style.fontSizePt.takeIf { it > 0f }
+        ?: line.chars.firstOrNull()?.fontSizePt?.takeIf { it > 0f }
+        ?: 10f
+    val padX = 0.5f * fontSize
+    val padY = 0.25f * fontSize
+    val r = line.rect
+    return com.redraft.pdfcore.PdfRect(
+        minX = r.minX - padX,
+        minY = r.minY - padY,
+        maxX = r.maxX + padX,
+        maxY = r.maxY + padY,
+    )
+}
+
 /** Selects the appropriate bundled Liberation font for a font analysis. */
 private fun selectBundledFont(analysis: FontAnalysis): String {
     val baseName = if (isSubsetFontName(analysis.originalFontName))
@@ -454,6 +486,17 @@ class PdfViewerViewModel(
     private val _renderVersions = mutableMapOf<Int, MutableStateFlow<Int>>()
     fun renderVersionFlow(pageIndex: Int): StateFlow<Int> =
         _renderVersions.getOrPut(pageIndex) { MutableStateFlow(0) }.asStateFlow()
+
+    // Document generation: increments on each successful open/reopen. Used by
+    // PageSizeFetchPolicy to avoid refetching geometry for unedited pages.
+    private val _documentGeneration = MutableStateFlow(0)
+    val documentGeneration: StateFlow<Int> = _documentGeneration
+
+    // Edited page geometry override: published by reopenRenderingDocument for the
+    // single edited page. Other pages keep their cached sizes.
+    private val _editedPageGeometry = MutableStateFlow<Pair<Int, com.redraft.pdfcore.PdfPageGeometry>?>(null)
+    val editedPageGeometry: StateFlow<Pair<Int, com.redraft.pdfcore.PdfPageGeometry>?> = _editedPageGeometry
+
     private val textLayoutCache = LinkedHashMap<Int, com.redraft.pdfcore.selection.TextPageLayout>(16, 0.75f, true)
     private val pageTextStates = mutableMapOf<Int, PageTextState>()
     private val extractionJobs = mutableMapOf<Int, Job>()
@@ -915,7 +958,10 @@ class PdfViewerViewModel(
                 newState.selectedBold != editor.selectedBold ||
                 newState.selectedItalic != editor.selectedItalic ||
                 newState.effectiveColor != editor.textColor
-        val canApply = fallbackDecision != FontFallbackDecision.UNSUPPORTED_CHARS &&
+        // Require at least one text object on the line — Apply is meaningless on
+        // a line PDFium reports as having no objects.
+        val canApply = editor.lineObjectCount > 0 &&
+            fallbackDecision != FontFallbackDecision.UNSUPPORTED_CHARS &&
             newState.draftText.isNotBlank() &&
             (newState.draftText != editor.originalText || formattingChanged)
 
@@ -986,6 +1032,10 @@ class PdfViewerViewModel(
         // compare the native result with the character-box inference and use
         // whichever is more complete (more non-whitespace characters).
         val boxText = editableLineText(line)
+        // The selection rect (char-box union) is expanded before it reaches the
+        // native engine, otherwise an edge text object can be missed and the
+        // edit reports TARGET_NOT_FOUND or PIECES_DO_NOT_ADD_UP.
+        val editRect = expandedEditRect(line)
         val handle = editingHandle
         val engine = editingEngine
         var objects = 0
@@ -993,13 +1043,13 @@ class PdfViewerViewModel(
             objects = runCatching {
                 engine.lineObjectCount(
                     handle, selection.pageIndex,
-                    line.rect.minX, line.rect.minY, line.rect.maxX, line.rect.maxY,
+                    editRect.minX, editRect.minY, editRect.maxX, editRect.maxY,
                 )
             }.getOrDefault(0)
             runCatching {
                 engine.lineText(
                     handle, selection.pageIndex,
-                    line.rect.minX, line.rect.minY, line.rect.maxX, line.rect.maxY,
+                    editRect.minX, editRect.minY, editRect.maxX, editRect.maxY,
                 )
             }.getOrDefault("")
         } else {
@@ -1022,14 +1072,18 @@ class PdfViewerViewModel(
             runCatching {
                 engine.lineFontSize(
                     handle, selection.pageIndex,
-                    line.rect.minX, line.rect.minY, line.rect.maxX, line.rect.maxY,
+                    editRect.minX, editRect.minY, editRect.maxX, editRect.maxY,
                 )
             }.getOrDefault(0f)
         } else {
             0f
         }
+        // PDFium can report a bogus 1 pt for some glyphs (synthesised spaces,
+        // missing font info). Clamp to the editor's minimum so the panel never
+        // shows an unusable size like "1 pt".
         val editorFontSizePt =
-            if (nativeFontSizePt > 0f) nativeFontSizePt else fragment.style.fontSizePt
+            if (nativeFontSizePt > 0f) nativeFontSizePt
+            else fragment.style.fontSizePt.coerceAtLeast(6f)
         Log.d(
             TAG_EDIT,
             "editor size native=${nativeFontSizePt}pt boxes=${fragment.style.fontSizePt}pt used=${editorFontSizePt}pt",
@@ -1052,7 +1106,10 @@ class PdfViewerViewModel(
             }
             else -> null
         }
-        val canApply = fallbackDecision != FontFallbackDecision.UNSUPPORTED_CHARS
+        // Require at least one text object — Apply is meaningless on a line
+        // PDFium reports as having no objects.
+        val canApply = objects > 0 &&
+            fallbackDecision != FontFallbackDecision.UNSUPPORTED_CHARS
 
         _editorState.value = EditorPanelState(
             originalText = originalText,
@@ -1298,7 +1355,10 @@ class PdfViewerViewModel(
                 // handle is published, so Compose cannot grab the OLD bitmap
                 // when the handle swaps. The render version forces the page to
                 // re-read the cache once the new bitmap is stored.
+                val invalidateStart = clock()
                 invalidateEditedPage(pageIndex)
+                val invalidateMs = clock() - invalidateStart
+                Log.d(TAG_EDIT, "step=apply:invalidate elapsed=${invalidateMs}ms")
 
                 val reopenStart = clock()
                 val reopenError = try {
@@ -1327,7 +1387,8 @@ class PdfViewerViewModel(
                     return@launch
                 }
 
-                triggerReRender(pageIndex)
+                // The render version now moves inside awaitReRenderedPage, only
+                // after the new bitmap is in the cache under that same version.
 
                 // Keep the Apply spinner until the page shows the new pixels.
                 // Closing earlier is what made a correct edit look like it had
@@ -1463,9 +1524,15 @@ class PdfViewerViewModel(
         if (!engine.saveAsCopy(handle, tempFile.absolutePath)) {
             throw IllegalStateException("SaveAsCopy returned false")
         }
+        // Read the last drawn size BEFORE invalidation (the cache is emptied by
+        // the next line), then publish through the same store-then-bump path as
+        // Apply so undo/redo land on exactly what the stack position says.
+        val bucket = scaleBucketForZoom(_uiState.value.zoom)
+        val dimensions = renderedDimensionsFor(cmd.pageIndex, bucket)
         invalidateEditedPage(cmd.pageIndex)
         reopenRenderingDocument(tempFile, cmd.pageIndex)
-        triggerReRender(cmd.pageIndex)
+        val ok = awaitReRenderedPage(cmd.pageIndex, bucket, dimensions)
+        if (!ok) throw IllegalStateException("page did not re-render after undo/redo")
     }
 
     private fun createTempEditFile(): java.io.File {
@@ -1533,12 +1600,18 @@ class PdfViewerViewModel(
         // Update page metadata for the NEW document. Only the edited page's
         // size can have changed; keep the other pages' sizes instead of
         // re-querying every page (Task 3b).
+        val pageSizeStart = clock()
         val editedSize = withContext(ioDispatcher) { newHandle.pageSize(pageIndex) }
+        val pageSizeMs = clock() - pageSizeStart
+        Log.d(TAG_EDIT, "step=apply:page-size elapsed=${pageSizeMs}ms page=$pageIndex")
         val pageSizes = _uiState.value.pageSizes.toMutableList()
         val existingIdx = pageSizes.indexOfFirst { it.pageIndex == pageIndex }
         if (existingIdx >= 0) pageSizes[existingIdx] = editedSize
         else pageSizes.add(editedSize)
         _uiState.update { it.copy(pageCount = newHandle.pageCount, pageSizes = pageSizes) }
+        
+        // Publish the edited page's new geometry so PdfPageItem can use it without a JNI call.
+        _editedPageGeometry.value = pageIndex to editedSize
         
         // Rotation oracle for new document will be recreated by PdfViewerScreen on next render
     }
@@ -1550,13 +1623,6 @@ class PdfViewerViewModel(
         textLayoutCache.remove(pageIndex)
         blockIdsByPage.remove(pageIndex)
         _blockIdsByPage.value = blockIdsByPage.toMap()
-    }
-
-    private fun triggerReRender(pageIndex: Int) {
-        invalidateEditedPage(pageIndex)
-        _renderVersions.getOrPut(pageIndex) { MutableStateFlow(0) }.update { it + 1 }
-        // The cross-fade will be triggered when PageBitmapCache detects invalidated page
-        // Reselection will be triggered via LaunchedEffect in PdfViewerScreen observing textLayoutCache
     }
 
     /**
@@ -1589,9 +1655,19 @@ class PdfViewerViewModel(
         bucket: Int,
         dimensions: Pair<Int, Int>,
     ): Boolean = withTimeoutOrNull(RERENDER_TIMEOUT_MS) {
+        // Compute the version once, at the start. It is published only after the
+        // bitmap is stored under that exact version; a bump before the put lets
+        // Compose read a version with no bitmap and flash the grey placeholder.
+        val nextVersion = _renderVersions.getOrPut(pageIndex) { MutableStateFlow(0) }.value + 1
         val injected = editedPageRenderer
         if (injected != null) {
-            return@withTimeoutOrNull injected.render(pageIndex, dimensions.first, dimensions.second)
+            val rendered = injected.render(pageIndex, dimensions.first, dimensions.second)
+            // The fake publishes no bitmap, but bumping on success keeps the
+            // same single publish path for Apply, undo and redo in unit tests.
+            if (rendered) {
+                _renderVersions.getOrPut(pageIndex) { MutableStateFlow(0) }.value = nextVersion
+            }
+            return@withTimeoutOrNull rendered
         }
         val handle = _handle.value ?: return@withTimeoutOrNull false
         val bitmap = runCatching {
@@ -1602,8 +1678,8 @@ class PdfViewerViewModel(
         if (bitmap.width <= 0 || bitmap.height <= 0) return@withTimeoutOrNull false
         // Tag the bitmap with the render version that produced it so a stale
         // bitmap from a previous handle/version is never mistaken for fresh.
-        val version = _renderVersions.getOrPut(pageIndex) { MutableStateFlow(0) }.value
-        pageBitmapCache.put(PageKey(pageIndex, bucket), bitmap, version)
+        pageBitmapCache.put(PageKey(pageIndex, bucket), bitmap, nextVersion)
+        _renderVersions.getOrPut(pageIndex) { MutableStateFlow(0) }.value = nextVersion
         true
     } ?: false
 
@@ -1795,6 +1871,9 @@ class PdfViewerViewModel(
                                     ),
                                 )
                             }
+                            // New document: bump generation and clear edited-page override.
+                            _documentGeneration.update { it + 1 }
+                            _editedPageGeometry.value = null
                             recentsRepository.addOrUpdate(
                                 RecentFile(
                                     uri = uri,

@@ -1085,6 +1085,35 @@ class PdfViewerViewModelTest {
         )
     }
 
+    @Test
+    fun documentGeneration_incrementsOnOpen_andEditedPageGeometryIsNull() = runTest(dispatcher) {
+        val vm = viewModel(
+            recents = FakeRecents(),
+            opener = { Result.success(FakeHandle(1, "doc", mutableListOf())) },
+            extractor = { _, _ -> PageTextLayout.Ready(textLayout()) },
+        )
+
+        // Initial state
+        assertEquals("documentGeneration starts at 0", 0, vm.documentGeneration.value)
+        assertNull("editedPageGeometry is null initially", vm.editedPageGeometry.value)
+
+        // Open a document
+        vm.open("uri")
+        advanceUntilIdle()
+
+        // Document generation should increment exactly once
+        assertEquals("documentGeneration increments on open", 1, vm.documentGeneration.value)
+        assertNull("editedPageGeometry is null after open (no edit yet)", vm.editedPageGeometry.value)
+
+        // Open another document (simulates openInternal being called again)
+        vm.open("uri2")
+        advanceUntilIdle()
+
+        // Document generation should increment again
+        assertEquals("documentGeneration increments on second open", 2, vm.documentGeneration.value)
+        assertNull("editedPageGeometry is null after second open", vm.editedPageGeometry.value)
+    }
+
     /** Collects the ViewModel's one-shot messages into [into]. */
     private fun CoroutineScope.collectMessages(
         vm: PdfViewerViewModel,

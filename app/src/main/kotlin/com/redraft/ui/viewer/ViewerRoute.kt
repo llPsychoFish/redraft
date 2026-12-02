@@ -28,6 +28,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -373,43 +375,45 @@ internal fun ViewerTopBar(
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
             }
-            // Fit width is the zoom floor, so the control is only meaningful
-            // while the reader is zoomed in.
-            IconButton(
-                onClick = onFitWidth,
-                enabled = zoom > MIN_ZOOM,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_fit_width),
-                    contentDescription = stringResource(R.string.cd_fit_width),
-                )
-            }
-            IconButton(onClick = onOpenOverview) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_grid_view),
-                    contentDescription = stringResource(R.string.cd_page_overview),
-                )
-            }
-            // Edit mode (D-18, D-22): a pencil action with a
-            // string-resource content description and a selected state
-            // for TalkBack.
-            IconButton(
-                onClick = onToggleEditMode,
-                modifier = Modifier.semantics { selected = editMode },
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_edit),
-                    contentDescription = stringResource(R.string.edit_mode),
-                    tint = if (editMode) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-            }
-            // "Edit text" — a DIFFERENT glyph from the Edit-mode pencil, only in
-            // Edit mode, and always tappable so an unavailable action can say why.
-            if (editMode) {
+            if (!editMode) {
+                // Read mode: fit width, page overview, and pencil as direct actions.
+                // Fit width is the zoom floor, so the control is only meaningful
+                // while the reader is zoomed in.
+                IconButton(
+                    onClick = onFitWidth,
+                    enabled = zoom > MIN_ZOOM,
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_fit_width),
+                        contentDescription = stringResource(R.string.cd_fit_width),
+                    )
+                }
+                IconButton(onClick = onOpenOverview) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_grid_view),
+                        contentDescription = stringResource(R.string.cd_page_overview),
+                    )
+                }
+                // Edit mode (D-18, D-22): a pencil action with a
+                // string-resource content description and a selected state
+                // for TalkBack.
+                IconButton(
+                    onClick = onToggleEditMode,
+                    modifier = Modifier.semantics { selected = editMode },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_edit),
+                        contentDescription = stringResource(R.string.edit_mode),
+                        tint = if (editMode) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+            } else {
+                // Edit mode: Undo, Redo, Edit text, pencil, and More options (overflow).
+                // The pencil stays visible per D-301-trigger (Edit text action next to pencil).
                 IconButton(onClick = onUndo, enabled = canUndo) {
                     Icon(
                         painter = painterResource(R.drawable.ic_undo),
@@ -445,6 +449,45 @@ internal fun ViewerTopBar(
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
                         },
+                    )
+                }
+                // Edit mode pencil (same as Read mode)
+                IconButton(
+                    onClick = onToggleEditMode,
+                    modifier = Modifier.semantics { selected = editMode },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_edit),
+                        contentDescription = stringResource(R.string.edit_mode),
+                        tint = if (editMode) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                // Overflow menu for Fit width and Page overview
+                var menuExpanded by remember { mutableStateOf(false) }
+                IconButton(
+                    onClick = { menuExpanded = true },
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_more_vert),
+                        contentDescription = stringResource(R.string.cd_more_options),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.cd_fit_width)) },
+                        onClick = { menuExpanded = false; onFitWidth() },
+                        enabled = zoom > MIN_ZOOM,
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.cd_page_overview)) },
+                        onClick = { menuExpanded = false; onOpenOverview() },
                     )
                 }
             }

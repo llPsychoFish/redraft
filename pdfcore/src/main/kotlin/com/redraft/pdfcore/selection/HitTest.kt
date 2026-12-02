@@ -50,10 +50,12 @@ data class TapTolerance(
  *   at each end, and vertically bounded by the midpoint to the nearest line that
  *   OVERLAPS it in x — so bands tile the page and never reach past halfway into
  *   a neighbour.
- * - Choice (D-09): among the lines whose band contains the tap, the one whose
- *   own box is nearest wins. Distance is measured to the line's RECT, never to
- *   its centre — a centre is meaningless between a 5 pt list marker and the
- *   450 pt line it sits in front of.
+ * - Choice (D-09): among the lines whose band contains the tap, the one
+ *   vertically closest wins. Vertical closeness is measured as the gap from the
+ *   tap to the line's rect, normalized by the line's own height — so a tall
+ *   heading is not stolen by a wider, shorter line below it. Horizontal
+ *   distance and line width only order lines that are about equally close
+ *   vertically (within 0.15 line heights).
  * - Block grouping is NEVER consulted by this function (D-07).
  *
  * Returns `null` when the tap misses all hit areas.
@@ -126,7 +128,9 @@ fun hitTest(
         Band(lines[i], r.minY - bottomPad, r.maxY + topPad)
     }
 
-    // Among the bands the tap falls in, take the line whose box is nearest.
+    // Among the bands the tap falls in, take the line vertically closest
+    // (normalized by line height). Horizontal distance and width only break ties
+    // when vertical closeness is within 0.15 line heights.
     var best: Band? = null
     var bestDx = Float.MAX_VALUE
     var bestWidth = -Float.MAX_VALUE
@@ -139,12 +143,22 @@ fun hitTest(
             tapPdf.x > r.maxX -> tapPdf.x - r.maxX
             else -> 0f
         }
-        val halfHeight = (r.height / 2f).coerceAtLeast(0.01f)
-        val vertical = abs(tapPdf.y - (r.minY + r.maxY) / 2f) / halfHeight
+        // Eligibility first: a line beyond the horizontal tolerance is never chosen.
+        if (dx > padX) continue
+        // Normalized vertical distance from tap to the line's rect.
+        val verticalGap = when {
+            tapPdf.y < r.minY -> r.minY - tapPdf.y
+            tapPdf.y > r.maxY -> tapPdf.y - r.maxY
+            else -> 0f
+        }
+        val vertical = verticalGap / r.height.coerceAtLeast(0.01f)
         val closerVertically = vertical < bestVertical - 0.15f
         val equallyClose = abs(vertical - bestVertical) <= 0.15f
-        if (dx < bestDx || (dx == bestDx && (closerVertically || (equallyClose && r.width > bestWidth)))) {
-            if (dx <= padX) { bestDx = dx; bestWidth = r.width; bestVertical = vertical; best = band }
+        if (closerVertically || (equallyClose && (dx < bestDx || (dx == bestDx && r.width > bestWidth)))) {
+            bestDx = dx
+            bestWidth = r.width
+            bestVertical = vertical
+            best = band
         }
     }
 
