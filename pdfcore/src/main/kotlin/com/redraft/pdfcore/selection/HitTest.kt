@@ -166,12 +166,29 @@ fun hitTest(
     val firstIdx = line.chars.firstOrNull()?.index ?: 0
     val lastChar = line.chars.lastOrNull()
 
-    // Caret endpoints: baseline left and right of the line's rect
-    val baselineY = lineBaselineOffset(line)
-    val caretStart = PdfPoint(line.rect.minX, baselineY)
+    // Caret endpoints follow the fragment's baseline direction. The previous
+    // code assumed horizontal text (minX..maxX at baselineY) and drew the caret
+    // in the wrong place for rotated lines.
+    val dirX = line.fragment.style.directionX
+    val dirY = line.fragment.style.directionY
+    val rect = line.rect
+    val halfAlong = (abs(rect.width * dirX) + abs(rect.height * dirY)) * 0.5f
+    val centerX = (rect.minX + rect.maxX) * 0.5f
+    val centerY = (rect.minY + rect.maxY) * 0.5f
+    val baselineOffset = if (abs(dirX) >= abs(dirY)) {
+        lineBaselineOffset(line) - centerY
+    } else {
+        lineBaselineOffset(line) - centerX
+    }
+    val normalX = -dirY
+    val normalY = dirX
+    val caretStart = PdfPoint(
+        centerX - dirX * halfAlong + normalX * baselineOffset,
+        centerY - dirY * halfAlong + normalY * baselineOffset,
+    )
     val caretEnd = PdfPoint(
-        lastChar?.rect?.maxX ?: line.rect.maxX,
-        baselineY,
+        centerX + dirX * halfAlong + normalX * baselineOffset,
+        centerY + dirY * halfAlong + normalY * baselineOffset,
     )
 
     return HitResult(

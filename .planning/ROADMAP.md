@@ -148,14 +148,24 @@ normalises to 270°. Phase 2 fixes all three at the source: feed the UNROTATED c
 coerced 0..3 index into the transform, subtract the crop origin exactly once inside it, and add
 **no second rotation step** anywhere else (renderer, hit test or overlay).
 
-**Plans**: 4/4 plans executed
+**Plans**: 5/5 plans executed
 
 Plans:
-- [x] 02-GAP-CLOSURE-PLAN.md
 
+- [x] 02-01-PLAN.md
+- [x] 02-02-PLAN.md
+- [x] 02-03-PLAN.md
+- [x] 02-04-PLAN.md
+
+**Wave 1**
+
+- [x] 02-GAP-CLOSURE-PLAN.md
 - [x] 02-01: Hit-testing — tap → PDFium object via inverse transforms; text object enumeration
-- [x] 02-02: Logical block merging for fragmented runs (proximity + font metrics) + selection overlay with bbox drawing
 - [x] 02-03: Gap closure — tap on lift, handle-keyed page geometry, edit-mode-gated Main-confined extraction lifecycle, production `groupBlocks` wiring, rotation oracle
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
+- [x] 02-02: Logical block merging for fragmented runs (proximity + font metrics) + selection overlay with bbox drawing
 
 **Open after 02-03** (see `02-03-SUMMARY.md` §Remaining): overview thumbnail `.dp` sizing (CR-05), drift-session fixes 1–5, `TextExtractionTest.kt`, and on-device UAT.
 
@@ -172,13 +182,36 @@ Plans:
   3. Editing to include characters missing from a subset font falls back to a bundled font on the affected object — no corrupted/blank glyphs
   4. Heavily fragmented text remains editable at run level without corrupting neighboring content
 
-**Plans**: 3
+**Plans**: 7
 
 Plans:
+**Wave 1**
 
 - [x] 03-01-PLAN.md — Tracer: End-to-end "edit one word" — JNI Path A + Editor UI + re-render + reselection
+
+**Wave 2** *(blocked on Wave 1 completion)*
+
 - [x] 03-02-PLAN.md — JNI Path B + Font Fallback + Command Stack + Object Matching
+
+**Wave 3** *(blocked on Wave 2 completion)*
+
 - [x] 03-03-PLAN.md — Cross-fade + Error Handling + Rotation Survival + UX Polish + Integration Tests
+
+**Wave 4** *(blocked on Wave 3 completion)*
+
+- [ ] 03-04-PLAN.md — Gap 1: first Apply shows the new page immediately; store bitmap before bumping the render version
+
+**Wave 5** *(blocked on Wave 4 completion)*
+
+- [ ] 03-05-PLAN.md — Gap 2: hit-test tie-break ranks by normalized vertical closeness, not line width
+
+**Wave 6** *(blocked on Wave 5 completion)*
+
+- [ ] 03-06-PLAN.md — Gap 3: per-step Apply timings; stop refetching unedited page geometry
+
+**Wave 7** *(blocked on Wave 6 completion)*
+
+- [ ] 03-07-PLAN.md — Gap 4: Edit-mode top bar fits 360 dp with an overflow menu; final phone-checklist gate
 
 ### Phase 4: Image & Object Editing
 
@@ -230,7 +263,7 @@ Phases execute in numeric order: 1 → 01.1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Foundation & Viewer | 14/14 | Complete    | 2026-10-20 |
 | 01.1. UI, Settings & Release Prep | 8/8 | Complete    | 2026-10-25 |
-| 2. Selection & Hit-Testing | 4/4 | Plans executed — verification gaps remain | - |
-| 3. Text Editing MVP | 3/3 | In Progress | - |
+| 2. Selection & Hit-Testing | 5/5 | Complete    | 2026-11-30 |
+| 3. Text Editing MVP | 3/7 | In Progress | - |
 | 4. Image & Object Editing | 0/2 | Not started | - |
 | 5. Save & Hardening | 0/2 | Not started | - |

@@ -51,6 +51,28 @@ class EditableLineTextTest {
     }
 
     @Test
+    fun does_not_insert_a_space_between_cjk_glyphs() {
+        val text = editableLineText(
+            line(
+                CharBox(0, "\u6f22", PdfRect(100f, 700f, 110f, 710f), 10f),
+                CharBox(1, "\u5b57", PdfRect(140f, 700f, 150f, 710f), 10f),
+            ),
+        )
+        assertEquals("\u6f22\u5b57", text)
+    }
+
+    @Test
+    fun does_not_insert_a_space_between_arabic_letters() {
+        val text = editableLineText(
+            line(
+                CharBox(0, "\u0645", PdfRect(100f, 700f, 110f, 710f), 10f),
+                CharBox(1, "\u0631", PdfRect(140f, 700f, 150f, 710f), 10f),
+            ),
+        )
+        assertEquals("\u0645\u0631", text)
+    }
+
+    @Test
     fun bundled_font_notice_uses_a_readable_name() {
         assertEquals("Liberation Sans", bundledFontDisplayName("LiberationSans-Regular"))
         assertEquals(

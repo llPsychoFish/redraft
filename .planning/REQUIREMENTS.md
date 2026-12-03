@@ -19,8 +19,8 @@ Requirements for initial release. Each maps to roadmap phases.
 
 ### EDIT_TEXT
 
-- [ ] **EDIT_TEXT-01**: User can tap a text object to select it; the selected object's bounding box is drawn as an overlay
-- [ ] **EDIT_TEXT-02**: Adjacent text runs with the same font/size/color/direction on one baseline merge into one selectable line (fragmented-run handling); stable block identity is metadata for later expansion, and paragraph-level reflow is Phase 5
+- [x] **EDIT_TEXT-01**: User can tap a text object to select it; the selected object's bounding box is drawn as an overlay
+- [x] **EDIT_TEXT-02**: Adjacent text runs with the same font/size/color/direction on one baseline merge into one selectable line (fragmented-run handling); stable block identity is metadata for later expansion, and paragraph-level reflow is Phase 5
 - [x] **EDIT_TEXT-03**: Inline editor opens pre-filled with the selected text's original content, font size, and color
 - [x] **EDIT_TEXT-04**: User can commit an edit; the page re-renders in place showing the new text without restarting the app
 - [ ] **EDIT_TEXT-05**: User can move and delete a text block
@@ -118,8 +118,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | VIEWER-05 | Phase 1 | Validated |
 | VIEWER-06 | Phase 1 | Partial - rotation leg deferred to Phase 2 |
 | VIEWER-07 | Phase 1 | Validated |
-| EDIT_TEXT-01 | Phase 2 | Pending |
-| EDIT_TEXT-02 | Phase 2 | Pending |
+| EDIT_TEXT-01 | Phase 2 | Complete |
+| EDIT_TEXT-02 | Phase 2 | Complete |
 | EDIT_TEXT-03 | Phase 3 | Complete |
 | EDIT_TEXT-04 | Phase 3 | Complete |
 | STATE-01 | Phase 3 | Complete |
