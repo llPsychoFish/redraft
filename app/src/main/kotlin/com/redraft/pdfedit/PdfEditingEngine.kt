@@ -103,6 +103,22 @@ interface PdfEditingEngine {
         bottom: Float,
     ): Float
 
+    /**
+     * The line's fill colour as ARGB (`FPDFPageObj_GetFillColor` on its first
+     * text object), or `0` when PDFium reports none.
+     *
+     * The text extraction never supplies a colour, so the editor reads it here;
+     * undo restores this exact colour instead of assuming black.
+     */
+    suspend fun lineFillColor(
+        handle: EditingHandle,
+        pageIndex: Int,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+    ): Int
+
     /** Trivial PDFium call proving symbols resolve; used by the self-test screen. */
     suspend fun pdfiumTest(): String
 
@@ -172,6 +188,9 @@ class PdfEditingEngineImpl private constructor(private val context: Context) : P
     private external fun nativeLineFontSize(
         handle: Long, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float,
     ): Float
+    private external fun nativeLineFillColor(
+        handle: Long, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float,
+    ): Int
     private external fun nativePdfiumTest(): String
     private external fun nativeEditLine(
         handle: Long, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float,
@@ -278,6 +297,17 @@ class PdfEditingEngineImpl private constructor(private val context: Context) : P
         bottom: Float,
     ): Float = withContext(Dispatchers.IO) {
         nativeLineFontSize(handle.ptr, pageIndex, left, top, right, bottom)
+    }
+
+    override suspend fun lineFillColor(
+        handle: EditingHandle,
+        pageIndex: Int,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+    ): Int = withContext(Dispatchers.IO) {
+        nativeLineFillColor(handle.ptr, pageIndex, left, top, right, bottom)
     }
 
     /** Trivial PDFium call proving symbols resolve; used by the self-test screen. */

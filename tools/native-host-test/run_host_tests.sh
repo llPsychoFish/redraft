@@ -27,6 +27,9 @@ g++ -std=c++17 -O1 -I"$HDR" -I"$SRC" "$HERE/replacement_edit_test.cpp" \
 g++ -std=c++17 -O1 -I"$HDR" -I"$SRC" "$HERE/tricky_layouts_test.cpp" \
     "$SRC/EditingDocument.cpp" "$SRC/TextMutation.cpp" "$SRC/Save.cpp" \
     -L"$LIB" -l:libpdfium.so -Wl,-rpath,"$LIB" -o tricky_layouts_test
+g++ -std=c++17 -O1 -I"$HDR" -I"$SRC" "$HERE/inplace_style_test.cpp" \
+    "$SRC/EditingDocument.cpp" "$SRC/TextMutation.cpp" "$SRC/Save.cpp" \
+    -L"$LIB" -l:libpdfium.so -Wl,-rpath,"$LIB" -o inplace_style_test
 
 # The two cases from the review: a one-object line and a one-object-per-word line.
 ./line_edit_test A_single.pdf A_edited.pdf "Arnold Sampson"
@@ -39,6 +42,11 @@ FONT="$ROOT/app/src/main/assets/fonts/liberation/LiberationSans-Regular.ttf"
 ./replacement_edit_test B_perword.pdf B_replaced.pdf "$FONT" "KOFORIDUA TECHNICAL UNIVERSITY"
 # Different text: the new object still starts on the original left edge.
 ./replacement_edit_test A_single.pdf A_replaced_new.pdf "$FONT" "Arnold Sampson"
+
+# A colour-only change is applied in place: the line keeps its embedded font,
+# and undo puts the page's own colour back the same way.
+./inplace_style_test A_single.pdf A_inplace.pdf
+./inplace_style_test B_perword.pdf B_inplace.pdf
 
 # Tricky layouts: one text object per line, per word, NBSP, ligatures,
 # superscript, faux bold, per character, letter-spaced, two columns, bold word

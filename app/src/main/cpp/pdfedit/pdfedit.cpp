@@ -287,6 +287,21 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeLineFontSize(
 }
 
 extern "C" JNIEXPORT jint JNICALL
+Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeLineFillColor(
+    JNIEnv*, jclass, jlong handle, jint pageIndex,
+    jfloat left, jfloat top, jfloat right, jfloat bottom) {
+    try {
+        auto* document = reinterpret_cast<EditingHandle>(handle);
+        if (!document) return 0;
+        return static_cast<jint>(TextMutation::lineFillColor(document, pageIndex,
+                                                left, top, right, bottom));
+    } catch (...) {
+        LOG_W("nativeLineFillColor threw");
+        return 0;
+    }
+}
+
+extern "C" JNIEXPORT jint JNICALL
 Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeEditLine(
     JNIEnv* env, jclass, jlong handle, jint pageIndex,
     jfloat left, jfloat top, jfloat right, jfloat bottom,

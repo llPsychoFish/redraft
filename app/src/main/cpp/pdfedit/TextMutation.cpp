@@ -137,6 +137,19 @@ std::vector<LinePiece> collectPieces(FPDF_PAGE page, FPDF_TEXTPAGE textPage,
     return pieces;
 }
 
+// Set |object|'s fill colour from an ARGB override. Alpha 0 means "no
+// override": the object keeps the colour it already has.
+void applyFillColorOverride(FPDF_PAGEOBJECT object, int color) {
+    const unsigned int argb = static_cast<unsigned int>(color);
+    const unsigned int alpha = (argb >> 24) & 0xFF;
+    if (!object || alpha == 0) return;
+    FPDFPageObj_SetFillColor(object,
+                             (argb >> 16) & 0xFF,
+                             (argb >> 8) & 0xFF,
+                             argb & 0xFF,
+                             alpha);
+}
+
 // Recreate |object| as a new text object with |font| (or its own font when the
 // handle is null). Returns the new object, or null when nothing was changed.
 FPDF_PAGEOBJECT replaceObjectPointer(FPDF_PAGE page, EditingDocument* doc,
@@ -165,13 +178,8 @@ FPDF_PAGEOBJECT replaceObjectPointer(FPDF_PAGE page, EditingDocument* doc,
 
     // Colour: an explicit override (alpha != 0) wins; otherwise reuse the
     // original object's fill colour, which is what the page actually shows.
-    const unsigned int overrideAlpha = (static_cast<unsigned int>(color) >> 24) & 0xFF;
-    if (overrideAlpha != 0) {
-        FPDFPageObj_SetFillColor(replacement,
-                                 (static_cast<unsigned int>(color) >> 16) & 0xFF,
-                                 (static_cast<unsigned int>(color) >> 8) & 0xFF,
-                                 static_cast<unsigned int>(color) & 0xFF,
-                                 overrideAlpha);
+    if (((static_cast<unsigned int>(color) >> 24) & 0xFF) != 0) {
+        applyFillColorOverride(replacement, color);
     } else {
         unsigned int r = 0;
         unsigned int g = 0;
@@ -421,6 +429,41 @@ float lineFontSize(EditingDocument* doc, int pageIndex,
     return fallbackSize;
 }
 
+int lineFillColor(EditingDocument* doc, int pageIndex,
+                  float left, float bottom, float right, float top) {
+    if (!doc) return 0;
+    FPDF_PAGE page = doc->loadPage(pageIndex);
+    if (!page) return 0;
+
+    FPDF_TEXTPAGE textPage = FPDFText_LoadPage(page);
+    if (!textPage) {
+        doc->closePage(page);
+        return 0;
+    }
+
+    const std::vector<LinePiece> pieces =
+        collectPieces(page, textPage, left, bottom, right, top);
+    FPDFText_ClosePage(textPage);
+
+    // The line is edited as one object, and its first piece is the one that
+    // carries the look; reading every piece only costs time.
+    int result = 0;
+    for (const LinePiece& piece : pieces) {
+        FPDF_PAGEOBJECT object = FPDFPage_GetObject(page, piece.index);
+        if (!object) continue;
+        unsigned int r = 0;
+        unsigned int g = 0;
+        unsigned int b = 0;
+        unsigned int a = 255;
+        if (!FPDFPageObj_GetFillColor(object, &r, &g, &b, &a)) continue;
+        result = static_cast<int>((a << 24) | (r << 16) | (g << 8) | b);
+        break;
+    }
+
+    doc->closePage(page);
+    return result;
+}
+
 int editLine(EditingDocument* doc, int pageIndex,
              float left, float bottom, float right, float top,
              const std::u16string& expectedLineText,
@@ -488,10 +531,14 @@ int editLine(EditingDocument* doc, int pageIndex,
     }
 
     // Replace the first piece's text; fall back to a new object (bundled font)
-    // when the original font cannot encode the new text.
+    // when the original font cannot encode the new text. In place, the object
+    // keeps its own font: FPDFText_SetText ignores the size and colour
+    // overrides, so the fill colour is written directly instead of recreating
+    // the object (which would lose the embedded font).
     bool mutated = false;
     if (!forceReplace) {
         mutated = FPDFText_SetText(first, wideString(newText)) != 0;
+        if (mutated) applyFillColorOverride(first, color);
     }
     if (!mutated) {
         mutated = replaceObjectPointer(page, doc, first, newText, font, fontSizePt,

@@ -76,11 +76,19 @@ std::u16string lineText(const std::vector<LinePiece>& pieces);
 float lineFontSize(EditingDocument* doc, int pageIndex,
                    float left, float bottom, float right, float top);
 
+// The line's fill colour as ARGB (FPDFPageObj_GetFillColor from its first
+// text object), or 0 when PDFium reports none. The editor starts from this
+// colour, and undo restores exactly this one instead of assuming black.
+int lineFillColor(EditingDocument* doc, int pageIndex,
+                  float left, float bottom, float right, float top);
+
 // Edit the whole line. The concatenated piece texts must equal
 // |expectedLineText| with all whitespace removed; otherwise nothing is changed.
 // The leftmost piece receives the whole new text; the other pieces are removed.
-// When |forceReplace| is true (a formatting change) the first piece is always
+// When |forceReplace| is true (a size or bold/italic change) the first piece is
 // recreated with |font|/|fontSizePt|/|color| instead of reusing its own font.
+// Otherwise the text is set in place, the object keeps its font, and |color|
+// (when its alpha is non-zero) is written onto that object as its fill colour.
 // Overrides are opt-in, as in replaceTextObject: <= 0 size, alpha-0 colour and a
 // null matrix all mean "keep what the original object has".
 int editLine(EditingDocument* doc, int pageIndex,
