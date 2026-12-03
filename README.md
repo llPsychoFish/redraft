@@ -4,11 +4,12 @@ An Android PDF editor that performs **true content editing** — changing existi
 images inside a PDF — rather than just annotating it. Pages are rendered through PDFium
 (via NDK/JNI) and edited at the page-object level, regenerating the content stream on save.
 
-> **Status: v0.1.3 — viewer + Phase 2.** Redraft opens, renders, zooms, pans and navigates
-> documents, with a branded theme, a working Settings screen, and honest About/Support pages.
-> Phase 2 (selection & hit-testing) is now implemented — taps reliably select the object you meant,
-> selection overlays draw only on the owning page, and zoomed taps work correctly. Phases 3-5
-> (text editing, image editing, save) remain planned.
+> **Status: Phase 3 Text Editing MVP implemented (gap-closure builds installed).** Redraft opens,
+> renders, zooms, pans and navigates documents, with a branded theme, Settings and About/Support.
+> Phase 2 (selection & hit-testing) and Phase 3 (inline text editing with undo/redo, font-subset
+> fallback, and a 360 dp Edit-mode top bar) are implemented. Phase 4 (image/object editing) and
+> Phase 5 (save & hardening) remain planned. See `AGENTS.md` / `.planning/` for the full decision
+> and verification record.
 
 ---
 
@@ -26,11 +27,16 @@ images inside a PDF — rather than just annotating it. Pages are rendered throu
 | **Degrade gracefully** | Corrupt, password-protected and inaccessible files produce a readable error and return you to Home — no crash, no blank viewer |
 | **Stay bounded** | A byte-sized LRU bitmap cache with reference-counted recycling. Measured flat at ~115 MB total / ~21 MB of bitmaps while scrolling a 120-page document |
 | **Stay off the main thread** | Every PDFium call is guarded by an assertion; StrictMode is on in debug builds and reports nothing |
+| **Edit text (Phase 3)** | Tap a line in Edit mode → docked editor → Apply. Edits the PDF's existing text objects in place via a custom JNI module (`FPDFText_SetText`), with remove+insert replacement when the font cannot encode the new text, live font-subset fallback notices, and Undo/Redo via a per-commit command stack |
+| **Re-render after edit** | Only the edited page's caches are invalidated; the edited page is re-rendered once and published atomically with its render version (no grey flash / double render). Undo/redo share the same publish path |
+| **Fit at 360 dp** | Edit-mode top bar keeps Back, title, page counter, Undo, Redo, Edit-text and pencil visible; Fit width / Page overview move into an overflow menu |
 
 ### What it does *not* do yet
 
-Selecting objects, editing text, editing images, and saving. Those are the whole point of the
-project and they are the next four phases.
+Image/object editing (move, resize, replace) and a dedicated save-as flow. Those are Phases 4 and 5.
+Paragraph reflow, new text-block insertion, cross-page copy-paste, OCR and vertical/RTL editing are
+deferred beyond v1. Text editing is JVM/native-tested; device verification of every phone checklist
+is still pending (see the phase 03 SUMMARY files).
 
 ---
 
@@ -60,14 +66,18 @@ above with the name it already has, so the links here keep working.
 | UI | Jetpack Compose (BOM 2026.09.00), Material 3 |
 | Typography | Inter font (TTF, bundled) |
 | PDF engine | [pdfiumandroid](https://github.com/johngray1965/PdfiumAndroidKt) 3.0.4-alpha01 (PDFium via NDK/JNI) |
+| Native editing | Custom CMake/JNI module linking the AAR's `libpdfium.so` — text-object mutation, font loading, content-stream regeneration |
+| Bundled fonts | Liberation Serif/Sans/Mono (SIL OFL 1.1) for subset-font fallback |
 | Build | AGP 9.4.0, Gradle 9.6.0, JDK 17 toolchain |
 | Platform | minSdk 26, targetSdk 37, ABIs `arm64-v8a` + `x86_64` |
 | Async | Coroutines 1.9.0, DataStore Preferences 1.2.1, Navigation Compose 2.10.2 |
-| Tests | JUnit 4 — 88 unit tests, no Robolectric (the logic is kept Android-free) |
+| Tests | JUnit 4 — 100+ unit tests plus native host tests (`tools/native-host-test`), no Robolectric (the logic is kept Android-free) |
 
-Two Gradle modules: `app` (UI, state, navigation) and `pdfcore` (the PDFium wrapper, the
-coordinate transform, the handle registry). The split keeps the native engine out of the UI
-module and makes the pure logic unit-testable on the JVM.
+Three parts: `app` (UI, state, navigation, plus the JNI editing module under `src/main/cpp/pdfedit`),
+`pdfcore` (the PDFium wrapper, the coordinate transform, the hit-test and selection logic), and
+`tools/native-host-test` (a host-side harness that exercises the native editing engine against
+real PDF fixtures). The split keeps the native engine out of the UI module and makes the pure
+logic unit-testable on the JVM.
 
 ---
 
@@ -83,9 +93,10 @@ module and makes the pure logic unit-testable on the JVM.
 ### Build and test
 
 ```bash
-./gradlew :app:assembleDebug          # build the APK
-./gradlew :app:testDebugUnitTest       # run the unit tests
-./gradlew :app:assembleDebug :app:testDebugUnitTest   # both
+./gradlew :app:assembleDebug          # build the APK (includes the CMake/JNI editing module)
+./gradlew :app:testDebugUnitTest       # run the JVM unit tests
+./gradlew :pdfcore:test               # run the pure pdfcore geometry / hit-test tests
+cd tools/native-host-test && ./run_host_tests.sh   # exercise the native edit engine against PDF fixtures
 ```
 
 The debug APK lands in `app/build/outputs/apk/debug/app-debug.apk`.
@@ -142,27 +153,35 @@ redraft/
 │     ├─ ui/
 │     │  ├─ home/                          # the recents list
 │     │  ├─ nav/                           # the NavHost and the routes
-│     │  ├─ viewer/                        # the document viewer
+│     │  ├─ viewer/                        # the document viewer + inline editor
 │     │  │  ├─ PdfViewerScreen.kt          #   the list, the gesture handlers, the item layout
+│     │  │  ├─ ViewerRoute.kt              #   the top bar (Read/Edit modes), back handler
+│     │  │  ├─ EditorPanel.kt              #   the docked text editor + error reporting
+│     │  │  ├─ EditorPanelState.kt         #   the editor's immutable state
 │     │  │  ├─ PageBitmapCache.kt          #   the byte-bounded LRU
 │     │  │  ├─ BitmapRefTracker.kt         #   the two-owner reference counting
-│     │  │  ├─ ZoomGestureMath.kt          #   pure two-finger delta math
-│     │  │  ├─ ZoomAnchor.kt               #   pure focal-anchor and pan-clamp math
-│     │  │  ├─ RenderedPage.kt             #   the bitmap + the bucket it was rendered at
+│     │  │  ├─ RenderedPage.kt             #   bitmap + bucket + render version; needsLocalRender
+│     │  │  ├─ PageSizeFetchPolicy.kt      #   pure JNI-refetch gate for page geometry
+│     │  │  ├─ SelectionOverlay.kt         #   selection box, caret, reselection after edit
 │     │  │  └─ SinglePointerDoubleTap.kt   #   a double tap that a pinch cannot trigger
 │     │  └─ overview/                      # the page overview grid
 │     ├─ data/                             # SAF, the recents repository, the document handle
-│     └─ PdfViewerViewModel.kt             # the viewer state
+│     ├─ pdfedit/                          # Kotlin API + JNI bridge to the native editing engine
+│     └─ PdfViewerViewModel.kt             # viewer + edit state, command stack, render publication
+│  └─ src/main/cpp/pdfedit/                # CMake module: text-object mutation, fonts, save
 │
-├─ pdfcore/                                # the PDFium wrapper
+├─ pdfcore/                                # the PDFium wrapper + pure logic
 │  └─ src/main/kotlin/com/redraft/pdfcore/
 │     ├─ PdfDocumentHandle.kt              #   a suspend handle over one document
 │     ├─ PdfViewportTransform.kt           #   pure screen <-> PDF user-space math
 │     ├─ PdfHandleRegistry.kt              #   the leak registry
-│     └─ PdfCoreDispatchers.kt             #   the off-main-thread guard
+│     └─ selection/                        #   CharBox, LineReducer, HitTest, BlockGrouping
 │
-├─ tools/gen_sample_pdf.py                 # the deterministic sample generator
-└─ .planning/                              # the project's plans, roadmap and verification record
+├─ tools/
+│  ├─ gen_sample_pdf.py                    # the deterministic sample generator
+│  └─ native-host-test/                    # host-side native edit tests against real PDF fixtures
+├─ CODE_REVIEW_REPORT.md                   # full bug / visual-issue audit
+└─ .planning/                              # plans, roadmap and verification record (not tracked)
 ```
 
 ---
@@ -208,22 +227,25 @@ page".)
 |---|---|---|
 | 1 | Foundation & Viewer | **Done** — 14/14 plans, UAT 19/19, verification passed |
 | 01.1 | UI, Settings & Release Prep | **Done** — v0.1.0: brand theme, Settings, About/Support, adaptive icon, signed-release configuration |
-| **01.2** | **Polish & Performance** | **Done** — v0.1.2: navigation transition fix, dark mode contrast, Inter font bundled |
-| 2 | Selection & Hit-Testing | **Done** — taps reliably select the object you meant; selection overlays draw only on the owning page; zoomed taps work correctly with `pageLeftInSlotPx` correction |
-| 3 | Text Editing MVP | Planned — inline editing of a selected text object |
+| 01.2 | Polish & Performance | **Done** — v0.1.2: navigation transition fix, dark mode contrast, Inter font bundled |
+| 2 | Selection & Hit-Testing | **Done** — taps reliably select the object you meant; selection overlays draw only on the owning page; zoomed taps work correctly |
+| 3 | Text Editing MVP | **Implemented** — 7 plans: inline editor, JNI text mutation, font-subset fallback, undo/redo, 4 gap-closure fixes (first-Apply render order, hit-test tie-break, Apply timing + geometry refetch, 360 dp top bar). Phone checklists pending — phase not formally closed |
 | 4 | Image & Object Editing | Planned — select, move, resize, delete, replace |
-| 5 | Save & Hardening | Planned — write the edited document back out |
+| 5 | Save & Hardening | Planned — dedicated save-as flow |
 
-The full plan, requirement and decision history lives in `.planning/`.
+The full plan, requirement and decision history lives in `.planning/`. A full audit of remaining
+bugs and visual issues lives in `CODE_REVIEW_REPORT.md`.
 
 ---
 
-## Recent improvements (v0.1.2)
+## Recent improvements
 
-- **Navigation transitions**: Fixed back-gesture glitch where screens overlapped and jumped. `popExitTransition` now slides out to the right (mirroring `popEnter`), and all transition durations reduced from 300 ms → 250 ms to minimize overlap while the heavy viewer screen composes.
-- **Dark/AMOLED contrast**: About screen body text uses `onSurface` (full opacity), feature chips use `primaryContainer`/`onPrimaryContainer` (amber on dark), and the Support button uses `primary`/`onPrimary` — all readable in Light, Dark, and AMOLED themes.
-- **Typography**: Genuine Inter TTF fonts (Regular, Medium, SemiBold, Bold) bundled via `res/font/` and wired into `RedraftTypography`.
-- **Phase 2 selection & hit-testing**: Taps reliably select the intended object; selection overlays now draw only on the page that owns the selection; zoomed taps work correctly with `pageLeftInSlotPx` correction for the page's real left edge.
+- **Phase 3 text editing** (7 plans): docked inline editor, real PDFium text-object editing via a custom JNI module, font-subset detection with bundled Liberation fallback, per-commit undo/redo, targeted cache invalidation and single-render publication (no grey flash), and a 360 dp Edit-mode top bar.
+- **Gap-closure fixes**: first-Apply new pixels appear immediately (store bitmap before bumping render version); hit-test ranks by height-normalized vertical distance so a heading is not stolen by a wider subtitle; Apply emits per-step timings and skips geometry refetch for unedited pages; the editor rect is expanded so edge text objects are matched reliably.
+- **Navigation transitions**: Fixed back-gesture glitch where screens overlapped and jumped. `popExitTransition` slides out to the right, transition durations reduced 300 ms → 250 ms.
+- **Dark/AMOLED contrast**: About screen body text uses `onSurface`, feature chips use `primaryContainer`/`onPrimaryContainer`, the Support button uses `primary`/`onPrimary` — readable in Light, Dark and AMOLED.
+- **Typography**: Genuine Inter TTF fonts bundled via `res/font/` and wired into `RedraftTypography`.
+- **Phase 2 selection & hit-testing**: Taps reliably select the intended object; overlays draw only on the page that owns the selection.
 
 ---
 
@@ -242,7 +264,12 @@ The full plan, requirement and decision history lives in `.planning/`.
 - **Encrypted and password-protected PDFs are not supported.** They fail with a readable error
   rather than opening.
 - **Font subsetting.** PDFs frequently embed subset fonts containing only the characters
-  already used, so new characters may have no glyph available. This affects Phase 3.
+  already used, so new characters may have no glyph. Phase 3 handles this by replacing the whole
+  line with a bundled Liberation font (with a "Font will change" notice), but only Latin text is
+  covered — non-Latin scripts are intentionally out of scope for v1.
+- **Phone verification pending.** The Phase 3 gap-closure plans (03-04 … 03-07) each carry a
+  phone checklist that has not yet been fully recorded; see the phase 03 SUMMARY files and
+  `CODE_REVIEW_REPORT.md`. Automated JVM/native tests and `assembleDebug` all pass.
 
 ---
 
