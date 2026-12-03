@@ -377,7 +377,7 @@ enum class ViewerMessage {
  * to finish — this only gates the cosmetic hint, so a page that extracts
  * instantly never flashes it.
  */
-const val LOADING_HINT_DELAY_MS = 400L
+const val LOADING_HINT_DELAY_MS = 1500L
 
 /**
  * How long Apply waits for the edited page to be re-rendered from the saved
@@ -862,6 +862,13 @@ class PdfViewerViewModel(
     /** Clears the current text selection (e.g. on single tap outside a line). */
     fun clearSelection() {
         _selectionState.value = null
+        _editorState.value = null
+        savedZoom = 1f
+        savedPanX = 0f
+        _past.clear()
+        _future.clear()
+        _pastFlow.value = emptyList()
+        _futureFlow.value = emptyList()
         selectionPageIndex = null
     }
 
@@ -1079,11 +1086,13 @@ class PdfViewerViewModel(
             0f
         }
         // PDFium can report a bogus 1 pt for some glyphs (synthesised spaces,
-        // missing font info). Clamp to the editor's minimum so the panel never
-        // shows an unusable size like "1 pt".
-        val editorFontSizePt =
-            if (nativeFontSizePt > 0f) nativeFontSizePt
-            else fragment.style.fontSizePt.coerceAtLeast(6f)
+        // missing font info, or Tm-scaled fonts). Fall back to the fragment's
+        // visual size when nativeFontSizePt < 4 pt, and clamp to the editor's
+        // minimum so the panel never shows an unusable size like "1 pt".
+        val editorFontSizePt = (
+            if (nativeFontSizePt >= 4f) nativeFontSizePt
+            else fragment.style.fontSizePt
+        ).coerceAtLeast(6f)
         Log.d(
             TAG_EDIT,
             "editor size native=${nativeFontSizePt}pt boxes=${fragment.style.fontSizePt}pt used=${editorFontSizePt}pt",
@@ -1420,6 +1429,11 @@ class PdfViewerViewModel(
                 _futureFlow.value = emptyList()
                 endEditSession()
                 _editorState.value = null
+                currentHandle?.let { newHandle ->
+                    if (!extractionJobs.containsKey(pageIndex)) {
+                        startExtraction(pageIndex, newHandle)
+                    }
+                }
                 Log.d(TAG_EDIT, "step=apply:total elapsed=${clock() - totalStart}ms")
             } catch (e: Throwable) {
                 Log.w(TAG_EDIT, "apply failed", e)
@@ -1625,6 +1639,7 @@ class PdfViewerViewModel(
         pageBitmapCache.invalidatePage(pageIndex)
         thumbnailCache.invalidate(pageIndex)
         textLayoutCache.remove(pageIndex)
+        pageTextStates.remove(pageIndex)
         blockIdsByPage.remove(pageIndex)
         _blockIdsByPage.value = blockIdsByPage.toMap()
     }
@@ -1816,6 +1831,13 @@ class PdfViewerViewModel(
         // (D-21, D-28): layouts, in-flight jobs and per-page states are
         // dropped, Edit mode is left, and the message rate limit is reset.
         _selectionState.value = null
+        _editorState.value = null
+        savedZoom = 1f
+        savedPanX = 0f
+        _past.clear()
+        _future.clear()
+        _pastFlow.value = emptyList()
+        _futureFlow.value = emptyList()
         selectionPageIndex = null
         textLayoutCache.clear()
         pageTextStates.clear()

@@ -3,19 +3,24 @@ package com.redraft.ui.viewer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -134,27 +139,39 @@ fun EditorPanel(
             )
         }
 
-        // Single-line TextField that scrolls horizontally when text is longer than
-        // the field. Uses the effective font size (includes user formatting changes)
-        // so the preview matches what will be applied.
+        // Multi-line wrapping TextField so long lines stay visible while editing.
+        // Always uses a comfortable, readable 16.sp font size regardless of whether
+        // the PDF text is tiny body text or a huge heading; the PDF font size is
+        // still controlled independently via the format bar below.
         val editingDesc = stringResource(R.string.cd_editing_line, state.originalText.take(30))
         TextField(
             value = state.draftText,
-            onValueChange = onTextChange,
+            onValueChange = { onTextChange(it.replace("\n", " ")) },
             modifier = Modifier
                 .fillMaxWidth()
                 .semantics { contentDescription = editingDesc }
                 .focusRequester(focusRequester),
-            singleLine = true,
+            singleLine = false,
+            minLines = 1,
+            maxLines = 4,
             enabled = !state.applyInProgress,
             keyboardOptions = KeyboardOptions(
                 imeAction = ImeAction.Done,
                 capitalization = KeyboardCapitalization.Sentences,
             ),
-            // Show the draft at its effective size (includes user's size/bold/italic
-            // changes). Do not clamp - let the field scroll horizontally for long text.
+            keyboardActions = KeyboardActions(
+                onDone = {
+                    if (state.canApply && !state.applyInProgress) {
+                        onApply()
+                    } else {
+                        keyboardController?.hide()
+                    }
+                },
+            ),
             textStyle = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = state.effectiveFontSizePt.sp,
+                fontSize = 16.sp,
+                fontWeight = if (state.selectedBold) FontWeight.Bold else FontWeight.Normal,
+                fontStyle = if (state.selectedItalic) FontStyle.Italic else FontStyle.Normal,
             ),
             interactionSource = remember { MutableInteractionSource() },
         )
@@ -213,6 +230,7 @@ fun EditorPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
                 .padding(top = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -249,18 +267,25 @@ fun EditorPanel(
             // Bold
             Button(
                 onClick = { onFormatChange(state.copy(selectedBold = !state.selectedBold)) },
+                modifier = Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 36.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (state.selectedBold) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                    contentColor = if (state.selectedBold) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
                     },
                 ),
             ) {
                 Text(
                     text = "B",
                     style = MaterialTheme.typography.bodyMedium.copy(
-                        fontWeight = if (state.selectedBold) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = FontWeight.Bold,
                     ),
                 )
             }
@@ -268,18 +293,25 @@ fun EditorPanel(
             // Italic
             Button(
                 onClick = { onFormatChange(state.copy(selectedItalic = !state.selectedItalic)) },
+                modifier = Modifier.defaultMinSize(minWidth = 40.dp, minHeight = 36.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (state.selectedItalic) {
                         MaterialTheme.colorScheme.primary
                     } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
+                        MaterialTheme.colorScheme.surfaceContainerHighest
+                    },
+                    contentColor = if (state.selectedItalic) {
+                        MaterialTheme.colorScheme.onPrimary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
                     },
                 ),
             ) {
                 Text(
                     text = "I",
                     style = MaterialTheme.typography.bodyMedium.copy(
-                        fontStyle = if (state.selectedItalic) FontStyle.Italic else FontStyle.Normal,
+                        fontStyle = FontStyle.Italic,
                     ),
                 )
             }

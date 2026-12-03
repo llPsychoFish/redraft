@@ -80,6 +80,7 @@ fun ViewerRoute(
     val editMode by viewModel.editMode.collectAsStateWithLifecycle()
     val selection by viewModel.selectionState.collectAsStateWithLifecycle()
     val editorState by viewModel.editorState.collectAsStateWithLifecycle()
+    val documentGeneration by viewModel.documentGeneration.collectAsStateWithLifecycle()
     val pastCommands by viewModel.pastCommands.collectAsStateWithLifecycle()
     val futureCommands by viewModel.futureCommands.collectAsStateWithLifecycle()
     var showUnsavedDialog by remember { mutableStateOf(false) }
@@ -228,13 +229,13 @@ fun ViewerRoute(
         // Editor panel (docked above the IME). Drawn AFTER the page and the bar so it is
         // never underneath them. The last non-null state is retained so the exit
         // animation does not read `editorState!!` after it has become null.
-        val shownEditor = remember { mutableStateOf<EditorPanelState?>(null) }
+        val shownEditor = remember(documentGeneration) { mutableStateOf<EditorPanelState?>(null) }
         if (editorState != null) shownEditor.value = editorState
         AnimatedVisibility(
             visible = editorState != null,
             modifier = Modifier.align(Alignment.BottomCenter),
             enter = fadeIn(animationSpec = tween(150)) + slideInVertically(initialOffsetY = { it }, animationSpec = tween(150)),
-            exit = fadeOut(animationSpec = tween(100)) + slideOutVertically(targetOffsetY = { it }, animationSpec = tween(100)),
+            exit = fadeOut(animationSpec = tween(100)),
         ) {
             shownEditor.value?.let { state ->
                 EditorPanel(

@@ -389,10 +389,22 @@ float lineFontSize(EditingDocument* doc, int pageIndex,
     FPDFText_ClosePage(textPage);
     doc->closePage(page);
 
+    auto isAllWhitespace = [](const std::u16string& s) {
+        for (char16_t c : s) {
+            if (!isWhitespace(c)) return false;
+        }
+        return true;
+    };
+
+    float fallbackSize = 0.0f;
     for (const LinePiece& piece : pieces) {
-        if (piece.fontSize > 0.0f) return piece.fontSize;
+        if (piece.fontSize <= 0.0f) continue;
+        if (fallbackSize <= 0.0f) fallbackSize = piece.fontSize;
+        if (!isAllWhitespace(piece.text) && piece.fontSize >= 4.0f) {
+            return piece.fontSize;
+        }
     }
-    return 0.0f;
+    return fallbackSize;
 }
 
 int editLine(EditingDocument* doc, int pageIndex,
@@ -442,6 +454,23 @@ int editLine(EditingDocument* doc, int pageIndex,
     if (!first) {
         doc->closePage(page);
         return LINE_EDIT_NO_OBJECTS;
+    }
+
+    // Deleting all text on a line: remove all text objects on the line rather
+    // than passing an empty string to FPDFText_SetText / CreateTextObj, which
+    // can leave a degenerate object or corrupt page content on GenerateContent.
+    if (newText.empty()) {
+        if (FPDFPage_RemoveObject(page, first)) {
+            FPDFPageObj_Destroy(first);
+        }
+        for (FPDF_PAGEOBJECT other : others) {
+            if (other && FPDFPage_RemoveObject(page, other)) {
+                FPDFPageObj_Destroy(other);
+            }
+        }
+        const bool generated = FPDFPage_GenerateContent(page) != 0;
+        doc->closePage(page);
+        return generated ? LINE_EDIT_OK : LINE_EDIT_GENERATE_FAILED;
     }
 
     // Replace the first piece's text; fall back to a new object (bundled font)
