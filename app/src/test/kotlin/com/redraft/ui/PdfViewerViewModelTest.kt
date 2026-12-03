@@ -1145,6 +1145,32 @@ class PdfViewerViewModelTest {
         assertNull("editedPageGeometry is null after second open", vm.editedPageGeometry.value)
     }
 
+    @Test
+    fun an_unknown_font_name_does_not_force_the_bundled_font() = runTest(dispatcher) {
+        val engine = FakeEditingEngine().apply { lineText = "Hello World" }
+        val vm = viewModel(
+            recents = FakeRecents(),
+            opener = { Result.success(FakeHandle(1, "doc", mutableListOf())) },
+            extractor = { _, _ -> PageTextLayout.Ready(textLayout()) },
+            engine = engine,
+        )
+        vm.open("uri")
+        advanceUntilIdle()
+        vm.setEditMode(true)
+        vm.updateSelection(selectionFor("H"))
+        vm.attachEditingSessionForTest(engine, EditingHandle(1))
+        vm.onEditText()
+        advanceUntilIdle()
+
+        val state = vm.editorState.value!!
+        vm.updateEditorState(state.copy(draftText = "J"))
+
+        assertNull(
+            "a font name the binding cannot supply must not force Liberation",
+            vm.editorState.value?.fontChangeNotice,
+        )
+    }
+
     /** Collects the ViewModel's one-shot messages into [into]. */
     private fun CoroutineScope.collectMessages(
         vm: PdfViewerViewModel,

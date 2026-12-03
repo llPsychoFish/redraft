@@ -87,7 +87,9 @@ fun SelectionOverlay(
     // Theme tokens only (D-27): primary is the brand amber; `outline` is the
     // scheme's grey, which is legible on both light and dark pages.
     val primary = MaterialTheme.colorScheme.primary
-    val nonEditableStroke = MaterialTheme.colorScheme.outline
+    // `outline` is too faint on a dark page; onSurface at 55 % stays visible in
+    // both themes without looking editable.
+    val nonEditableStroke = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
 
     Canvas(
         modifier = modifier

@@ -28,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -37,6 +38,7 @@ import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
@@ -548,6 +550,26 @@ private fun PdfPageItem(
     // claim is what stops the cache from recycling a bitmap that is on screen
     // (threat T-03-02).
     val drawnBitmap = rendered?.bitmap
+
+    // An edit invalidates the page. Consume that flag when the fresh bitmap
+    // arrives and fade it in instead of jumping from the grey placeholder.
+    var pageAlpha by remember { mutableFloatStateOf(1f) }
+    LaunchedEffect(drawnBitmap) {
+        if (drawnBitmap == null) return@LaunchedEffect
+        if (cache.checkAndClearInvalidated(pageIndex)) {
+            pageAlpha = 0f
+            androidx.compose.animation.core.animate(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = androidx.compose.animation.core.tween(180),
+            ) { value, _ ->
+                pageAlpha = value
+            }
+        } else {
+            pageAlpha = 1f
+        }
+    }
+
     DisposableEffect(drawnBitmap) {
         val drawn = drawnBitmap
         if (drawn != null) cache.retainDisplay(drawn)
@@ -724,6 +746,7 @@ private fun PdfPageItem(
                     // pan bounds depend on the zoom in a way that cannot be reasoned
                     // about (and cannot be clamped correctly).
                     .offset { IntOffset(panX.roundToInt(), 0) }
+                    .alpha(pageAlpha)
                     .graphicsLayer {
                         // The single uniform zoom factor: the live zoom over the
                         // bucket the bitmap was actually rendered at. One value

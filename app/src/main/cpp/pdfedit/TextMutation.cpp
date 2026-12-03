@@ -344,6 +344,17 @@ std::vector<LinePiece> linePieces(EditingDocument* doc, int pageIndex,
     return pieces;
 }
 
+namespace {
+// CJK and Arabic scripts do not separate words with a visual word gap: a wide
+// gap can be justification or kashida, not a break.
+bool isSpacelessScript(char16_t c) {
+    return (c >= 0x0600 && c <= 0x06FF) || (c >= 0x0750 && c <= 0x077F) ||
+           (c >= 0x2E80 && c <= 0x9FFF) || (c >= 0xAC00 && c <= 0xD7AF) ||
+           (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFB50 && c <= 0xFDFF) ||
+           (c >= 0xFE70 && c <= 0xFEFF);
+}
+} // namespace
+
 std::u16string lineText(const std::vector<LinePiece>& pieces) {
     std::u16string out;
     const LinePiece* previous = nullptr;
@@ -361,7 +372,10 @@ std::u16string lineText(const std::vector<LinePiece>& pieces) {
                 (previous->text.size() == 1 && piece.text.size() == 1)
                     ? 0.25f * size
                     : kWordGapFraction * size;
-            if (!previousEndsSpace && !nextStartsSpace && size > 0.0f &&
+            const bool joinedScript =
+                (!previous->text.empty() && isSpacelessScript(previous->text.back())) ||
+                (!piece.text.empty() && isSpacelessScript(piece.text.front()));
+            if (!previousEndsSpace && !nextStartsSpace && !joinedScript && size > 0.0f &&
                 gap > threshold) {
                 out.push_back(u' ');
             }

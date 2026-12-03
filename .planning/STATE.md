@@ -1,45 +1,45 @@
 ---
-gsd_state_version: "1.0"
+gsd_state_version: 1.0
 milestone: v1.0
-current_phase: 03
-current_phase_name: text-editing-mvp
-status: in_progress
-stopped_at: Completed 03-03-PLAN.md
-last_updated: "2026-11-06T16:07:07.051Z"
-last_activity: 2026-11-06
-last_activity_desc: plan 03-01 tracer executed
-state_head: 9fad27d4f64d15d75513ecd8d886ed05db0c487d
-progress:
-  total_phases: 6
-  completed_phases: 3
-  total_plans: 29
-  completed_plans: 29
 milestone_name: milestone
+current_phase: 03
+current_phase_name: Text Editing MVP
+status: executing
+stopped_at: Phase 03 UI-SPEC approved
+last_updated: "2026-12-01T15:59:32.368Z"
+last_activity: 2026-11-30
+last_activity_desc: Phase 02 complete, transitioned to Phase 03
+progress:
+  total_phases: 4
+  completed_phases: 4
+  total_plans: 34
+  completed_plans: 30
+state_head: 9fad27d4f64d15d75513ecd8d886ed05db0c487d
 ---
 
 # Project State
 
 ## Project Reference
 
-See: .planning/PROJECT.md (updated 2026-10-16)
+See: .planning/PROJECT.md (updated 2026-11-30)
 
 **Core value:** Editing existing PDF content must actually work — true content editing inside PDFs, not annotation.
-**Current focus:** Phase 03 — Text Editing MVP
+**Current focus:** Phase 03 — text-editing-mvp
 
 ## Current Position
 
-Phase: 03 — text-editing-mvp (plan 1 of 3 complete)
-Plan: 3 of 3
-Status: Tracer plan (03-01) complete; vertical slice proven
-Last activity: 2026-11-11 - Completed quick task 261111-ptx: Phase 3 text editing fixes
+Phase: 03 — Text Editing MVP
+Plan: Not started
+Status: Ready to execute
+Last activity: 2026-11-30 — Phase 02 complete, transitioned to Phase 03
 
-Progress: [█████████░] 92% - Phases 1, 01.1, 2 complete; Phase 3 plan 1 done
+Progress: [██████████] 100% - Phases 1, 01.1, 2 complete; Phase 3 plan 1 done
 
 ## Performance Metrics
 
 **Velocity:**
 
-- Total plans completed: 22
+- Total plans completed: 27
 - Average duration: —
 - Total execution time: — hours
 
@@ -49,7 +49,7 @@ Progress: [█████████░] 92% - Phases 1, 01.1, 2 complete; Pha
 |-------|-------|-------|----------|
 | 01 | 14 | - | - |
 | 01.1 | 8 | - | - |
-| 02 | 3 | - | - |
+| 02 | 5 | - | - |
 
 **Recent Trend:**
 
@@ -69,6 +69,7 @@ Progress: [█████████░] 92% - Phases 1, 01.1, 2 complete; Pha
 | Phase 03 P01 | 4200 | 3 tasks | 27 files |
 | Phase 03-text-editing-mvp P02 | 3600 | 3 tasks | 25 files |
 | Phase 03 P03 | 5400 | 3 tasks | 15 files |
+| Phase 02 P04 | 35min | 3 tasks | 1 files |
 
 ## Accumulated Context
 
@@ -116,6 +117,10 @@ Recent decisions affecting current work:
 - [Phase 03]: Command stack rollback on failure: popAndExecute snapshots and restores stacks on exception
 - [Phase 03]: KeyboardOptions: Done action, Sentences capitalization, focusRequester on panel appear
 - [Phase 03]: String resources: all editor strings externalized, no hardcoded text
+- [Phase ?]: Use AGP-supported -Pandroid.testInstrumentationRunnerArguments.class filter instead of unsupported --tests
+- [Phase ?]: Bracket PDFium glyph ink boxes against manifest origins instead of raw rect equality
+- [Phase ?]: Treat sidecar charRange as an inclusive window and trim trailing PDFium separators
+- [Phase ?]: Assert table.pdf cells as merged manifest rows because PDFium synthesises a gutter separator
 
 ### Pending Todos
 
@@ -144,6 +149,7 @@ None yet.
 | 261023-lr6 | Fix Open With Redraft never opening the PDF (intent handling, buffered event, NavHost collector) and the top bar covering the start of page 1 | 2026-10-23 | 72d9857 | [261023-lr6-apply-patch-fixes-for-1-open-with-redraf](./quick/261023-lr6-apply-patch-fixes-for-1-open-with-redraf/) |
 | 261023-mt0 | Create PdfViewerViewModel in MainActivity via by viewModels so incoming PDF intents do not crash | 2026-10-23 | ed78af2 | [261023-mt0-apply-updated-redraft-fixes-patch-create](./quick/261023-mt0-apply-updated-redraft-fixes-patch-create/) |
 | 11 | Add device screenshots (docs/screenshots) and wire them into README Screenshots section | 2026-10-23 | 2a4d708 | — |
+| 261130-gc1 | Fix first tap in Edit mode being silently dropped while page text extraction is still loading: await the extraction instead of a 1s cap, and show the PageTextNotReady hint once per visit | 2026-11-30 | — | [261130-gc1-fix-first-tap-in-edit-mode-being-silentl](./quick/261130-gc1-fix-first-tap-in-edit-mode-being-silentl/) |
 
 ### Roadmap Evolution
 
@@ -158,6 +164,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-11-06T16:07:06.780Z
-Stopped at: Completed 03-03-PLAN.md
-Resume file: None
+Last session: 2026-12-01T14:56:15.300Z
+Stopped at: Phase 03 UI-SPEC approved
+Resume file: .planning/phases/03-text-editing-mvp/03-UI-SPEC.md

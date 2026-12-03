@@ -186,6 +186,13 @@ internal fun bundledFontDisplayName(assetStem: String): String =
  * heading has none between "KOFORIDUA" and "TECHNICAL" — so infer one from the
  * glyph geometry: a gap wider than 0.2 em between two glyphs is a word gap.
  */
+private fun isSpacelessScript(c: Char): Boolean {
+    val code = c.code
+    return code in 0x0600..0x06FF || code in 0x0750..0x077F ||
+        code in 0x2E80..0x9FFF || code in 0xAC00..0xD7AF ||
+        code in 0xF900..0xFAFF || code in 0xFB50..0xFDFF || code in 0xFE70..0xFEFF
+}
+
 internal fun editableLineText(line: com.redraft.pdfcore.selection.TextLine): String {
     val builder = StringBuilder()
     var previous: com.redraft.pdfcore.selection.CharBox? = null
@@ -194,7 +201,8 @@ internal fun editableLineText(line: com.redraft.pdfcore.selection.TextLine): Str
         if (prev != null && prev.text.isNotBlank() && char.text.isNotBlank()) {
             val size = maxOf(prev.fontSizePt, char.fontSizePt).takeIf { it > 0f } ?: 10f
             val gap = char.rect.minX - prev.rect.maxX
-            if (gap > 0.2f * size && !builder.endsWith(" ")) builder.append(' ')
+            val joinedScript = isSpacelessScript(prev.text.last()) || isSpacelessScript(char.text.first())
+            if (!joinedScript && gap > 0.2f * size && !builder.endsWith(" ")) builder.append(' ')
         }
         builder.append(char.text)
         previous = char
@@ -219,8 +227,15 @@ internal fun editableLineText(line: com.redraft.pdfcore.selection.TextLine): Str
  * Expanding by a fraction of the line's font size closes that gap without
  * pulling in the neighbouring line.
  */
-internal fun expandedEditRect(line: com.redraft.pdfcore.selection.TextLine): com.redraft.pdfcore.PdfRect {
-    val fontSize = line.fragment.style.fontSizePt.takeIf { it > 0f }
+internal fun expandedEditRect(
+    line: com.redraft.pdfcore.selection.TextLine,
+    nativeFontSizePt: Float = 0f,
+): com.redraft.pdfcore.PdfRect {
+    // The object's own font size is the authority; character-box sizes can be
+    // wildly off (a 12 pt heading showed as 25 pt), which over-expanded the
+    // rect far enough to risk pulling in the neighbouring line.
+    val fontSize = nativeFontSizePt.takeIf { it >= 4f }
+        ?: line.fragment.style.fontSizePt.takeIf { it > 0f }
         ?: line.chars.firstOrNull()?.fontSizePt?.takeIf { it > 0f }
         ?: 10f
     val padX = 0.5f * fontSize
@@ -274,6 +289,14 @@ private fun analyzeFontForEdit(
     
     // Non-subset standard 14 font with all new chars in WinAnsi
     if (!isSubset && isStandard14 && newChars.all { it in FontFallbackConstants.WIN_ANSI_CHARS }) {
+        return FontFallbackDecision.KEEP_ORIGINAL
+    }
+
+    // The binding cannot always supply the font name. With no name we cannot
+    // prove the font lacks a glyph, and editLine already falls back to the
+    // bundled font when FPDFText_SetText fails, so keep the original instead of
+    // forcing Liberation on every edit (the old behaviour).
+    if (baseName.isBlank()) {
         return FontFallbackDecision.KEEP_ORIGINAL
     }
     
@@ -1163,8 +1186,6 @@ class PdfViewerViewModel(
         // extend past the char-box union by a few points of side-bearing) are
         // not dropped by the native 60%-area-inside test. Must match the rect
         // used by openEditorForSelection() so the editor shows what Apply hits.
-        val rect = expandedEditRect(line)
-
         // Determine the font for this edit.
         val fontName = fragment.style.fontName ?: ""
         val fontAnalysis = fontAnalysisOf(fontName)
@@ -1200,6 +1221,14 @@ class PdfViewerViewModel(
 
         viewModelScope.launch {
             try {
+                val nativeSizeForRect = runCatching {
+                    engine.lineFontSize(
+                        handle, selection.pageIndex,
+                        line.rect.minX, line.rect.minY, line.rect.maxX, line.rect.maxY,
+                    )
+                }.getOrDefault(0f)
+                // Expand with the object's own size, matching openEditorForSelection.
+                val rect = expandedEditRect(line, nativeSizeForRect)
                 val totalStart = clock()
                 val fontHandle = when {
                     fallbackDecision == FontFallbackDecision.USE_BUNDLED_FALLBACK -> {
