@@ -227,6 +227,15 @@ fun PdfViewerScreen(
                     .fillMaxSize()
                     .zoomInput(viewModel, listState, currentViewportWidthPx)
                     .singlePointerDoubleTap(onSingleTap = onSingleTap) {
+                        // In Edit mode a double tap belongs to the selected line:
+                        // open its editor. The zoom toggle used to run here for
+                        // every double tap, so it fired even while editing (and
+                        // after the first tap had already opened the panel).
+                        val selected = viewModel.selectionState.value
+                        if (editMode && selected != null) {
+                            viewModel.onEditText()
+                            return@singlePointerDoubleTap
+                        }
                         val current = viewModel.uiState.value.zoom
                         val target = if (current > 1.2f) 1f else 2f
                         viewModel.onZoomChanged(target)
