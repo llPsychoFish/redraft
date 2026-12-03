@@ -130,6 +130,9 @@ class PdfViewerViewModelTest {
         var lineFillColorValue = 0
         /** The [editLine] forceReplace flag of the last call. */
         var lastForceReplace: Boolean? = null
+        /** The synthetic bold/italic deltas of the last [editLine]. */
+        var lastBoldDelta = 0
+        var lastItalicDelta = 0
         /** Font names passed to [loadBundledFont], in call order. */
         val bundledFontCalls = mutableListOf<String>()
         var editLineOutcome = com.redraft.pdfedit.LineEditOutcome.OK
@@ -149,12 +152,14 @@ class PdfViewerViewModelTest {
         override suspend fun lineFontSize(handle: EditingHandle, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float): Float = lineFontSize
         override suspend fun lineFillColor(handle: EditingHandle, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float): Int = lineFillColorValue
         override suspend fun pdfiumTest(): String = "ok"
-        override suspend fun editLine(handle: EditingHandle, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float, expectedText: String, newText: String, fontHandle: FontHandle, fontSizePt: Float, color: Int, matrix: FloatArray?, forceReplace: Boolean): com.redraft.pdfedit.LineEditOutcome {
+        override suspend fun editLine(handle: EditingHandle, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float, expectedText: String, newText: String, fontHandle: FontHandle, fontSizePt: Float, color: Int, matrix: FloatArray?, forceReplace: Boolean, boldDelta: Int, italicDelta: Int): com.redraft.pdfedit.LineEditOutcome {
             editLineCalls += Triple(pageIndex, expectedText, newText)
             lastFontSizePt = fontSizePt
             lastColor = color
             lastMatrix = matrix
             lastForceReplace = forceReplace
+            lastBoldDelta = boldDelta
+            lastItalicDelta = italicDelta
             return editLineOutcome
         }
         override suspend fun saveAsCopy(handle: EditingHandle, destPath: String): Boolean = saveAsCopyResult
@@ -1125,7 +1130,7 @@ class PdfViewerViewModelTest {
     }
 
     @Test
-    fun a_bold_change_recreates_the_object_and_undo_removes_the_bold() = runTest(dispatcher) {
+    fun a_bold_change_keeps_the_pdf_font_and_undo_removes_the_bold() = runTest(dispatcher) {
         val engine = FakeEditingEngine()
         val vm = viewModel(
             recents = FakeRecents(),
@@ -1148,15 +1153,70 @@ class PdfViewerViewModelTest {
         vm.onApplyEdit(opened.draftText)
         advanceUntilIdle()
 
-        assertEquals("bold needs a new text object", true, engine.lastForceReplace)
-        assertEquals(listOf("LiberationSans-Bold"), engine.bundledFontCalls)
+        assertEquals(
+            "bold must be drawn onto the line's own text object, not a new one",
+            false,
+            engine.lastForceReplace,
+        )
+        assertEquals("bold is a synthetic +1 style delta", 1, engine.lastBoldDelta)
+        assertTrue(
+            "a bold change must keep the PDF's embedded font",
+            engine.bundledFontCalls.isEmpty(),
+        )
 
-        engine.bundledFontCalls.clear()
         vm.onUndo()
         advanceUntilIdle()
 
-        assertEquals("undo must drop the bold face too", true, engine.lastForceReplace)
-        assertEquals(listOf("LiberationSans-Regular"), engine.bundledFontCalls)
+        assertEquals("undo takes the style off the same object", false, engine.lastForceReplace)
+        assertEquals("undo replays the opposite delta", -1, engine.lastBoldDelta)
+        assertTrue(
+            "undo must not load a bundled font either",
+            engine.bundledFontCalls.isEmpty(),
+        )
+    }
+
+    @Test
+    fun an_italic_change_keeps_the_pdf_font_and_undo_removes_the_italic() = runTest(dispatcher) {
+        val engine = FakeEditingEngine()
+        val vm = viewModel(
+            recents = FakeRecents(),
+            opener = { Result.success(FakeHandle(1, "doc", mutableListOf())) },
+            extractor = { _, _ -> PageTextLayout.Ready(textLayout()) },
+            engine = engine,
+        )
+        vm.open("uri")
+        advanceUntilIdle()
+        vm.setEditMode(true)
+        vm.updateSelection(selectionFor("H"))
+        vm.attachEditingSessionForTest(engine, EditingHandle(1))
+        vm.onEditText()
+        advanceUntilIdle()
+
+        val opened = vm.editorState.value!!
+        vm.updateEditorState(opened.copy(selectedItalic = true))
+
+        vm.onApplyEdit(opened.draftText)
+        advanceUntilIdle()
+
+        assertEquals(
+            "italic must be sheared onto the line's own text object",
+            false,
+            engine.lastForceReplace,
+        )
+        assertEquals("italic is a synthetic +1 style delta", 1, engine.lastItalicDelta)
+        assertTrue(
+            "an italic change must keep the PDF's embedded font",
+            engine.bundledFontCalls.isEmpty(),
+        )
+
+        vm.onUndo()
+        advanceUntilIdle()
+
+        assertEquals("undo replays the opposite italic delta", -1, engine.lastItalicDelta)
+        assertTrue(
+            "undo must not load a bundled font",
+            engine.bundledFontCalls.isEmpty(),
+        )
     }
 
     @Test

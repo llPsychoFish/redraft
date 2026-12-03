@@ -105,6 +105,14 @@ data class EditCommand(
     val replaced: Boolean = false,
     /** Bundled font asset the recreated object uses, reused by undo. */
     val fontAsset: String? = null,
+    /**
+     * Synthetic bold applied to the line: `1` added it, `0` left the line
+     * alone. Undo/redo replay the opposite delta, so the line keeps the PDF's
+     * own embedded font in both directions.
+     */
+    val boldDelta: Int = 0,
+    /** Synthetic italic applied to the line, as [boldDelta]. */
+    val italicDelta: Int = 0,
 ) {
     fun inverse(): EditCommand = copy(
         oldText = newText,
@@ -116,9 +124,13 @@ data class EditCommand(
         // A text-only edit never touched the colour: leave it alone on undo.
         color = if (color != 0) originalColor else 0,
         matrix = null,
-        // The embedded font is already gone once Apply recreated the object, so
-        // undo drops the bold/italic face in the same family's regular weight.
+        // Undo recreates an object Apply recreated (a size change or the bundled
+        // fallback) in the same family's regular weight.
         fontAsset = if (replaced) bundledAsset(fontAsset, bold = false, italic = false) else null,
+        // Add and remove are exact opposites, so undo of a bold/italic change
+        // takes the style off the same object instead of replacing its font.
+        boldDelta = -boldDelta,
+        italicDelta = -italicDelta,
     )
 }
 
@@ -1249,24 +1261,22 @@ class PdfViewerViewModel(
         // the colour back).
         val sizeChanged = editor.effectiveFontSizePt != editor.fontSizePt
         val colorChanged = editor.effectiveColor != editor.textColor
-        val styleChanged = sizeChanged || editor.selectedBold || editor.selectedItalic
-        val bundledFamilyAsset = bundledFamily(selectBundledFont(fontAnalysis))
-        val fontAsset = if (styleChanged) {
-            bundledAsset(
-                bundledFamilyAsset,
-                editor.selectedBold,
-                editor.selectedItalic,
-            )
+        // Styling never swaps the line's font: a size change recreates the
+        // object with its own embedded font at the new size, and bold/italic are
+        // drawn onto that same object (a fill+stroke and a matrix shear).
+        // Recreating the line in a bundled Liberation face is what replaced the
+        // typeface the PDF came with on every bold or italic Apply.
+        val replaceObject = sizeChanged ||
+            fallbackDecision == FontFallbackDecision.USE_BUNDLED_FALLBACK
+        val fontAsset = if (fallbackDecision == FontFallbackDecision.USE_BUNDLED_FALLBACK) {
+            selectBundledFont(fontAnalysis)
         } else {
             null
         }
-        val replaceObject = styleChanged
-        val newFontName = fontAsset
-            ?: if (fallbackDecision == FontFallbackDecision.USE_BUNDLED_FALLBACK) {
-                selectBundledFont(fontAnalysis)
-            } else {
-                fontName
-            }
+        // Synthetic style deltas: +1 adds the style, 0 leaves the line alone.
+        val boldDelta = if (editor.selectedBold) 1 else 0
+        val italicDelta = if (editor.selectedItalic) 1 else 0
+        val newFontName = fontAsset ?: fontName
 
         // Overrides are opt-in: 0 size and alpha-0 colour mean "keep what the
         // original text object has". Nothing here moves the object, so the
@@ -1288,25 +1298,20 @@ class PdfViewerViewModel(
                 // Expand with the object's own size, matching openEditorForSelection.
                 val rect = expandedEditRect(line, nativeSizeForRect)
                 val totalStart = clock()
-                val fontHandle = when {
-                    fallbackDecision == FontFallbackDecision.USE_BUNDLED_FALLBACK -> {
-                        fontCache.getOrPut(newFontName) {
-                            engine.loadBundledFont(handle, newFontName, fontAnalysis.bold, fontAnalysis.italic)
-                        }
+                // A bundled face is loaded only when the line's own font cannot
+                // encode the new text. Everything else passes 0, which keeps the
+                // object's embedded font (the PDF's own typeface).
+                val fontHandle = if (fontAsset != null) {
+                    fontCache.getOrPut(fontAsset) {
+                        engine.loadBundledFont(
+                            handle,
+                            fontAsset,
+                            fontAsset.contains("Bold"),
+                            fontAsset.contains("Italic"),
+                        )
                     }
-                    fontAsset != null -> {
-                        // A size/bold/italic change recreates the object in the
-                        // bundled font of the line's own family.
-                        fontCache.getOrPut(fontAsset) {
-                            engine.loadBundledFont(
-                                handle,
-                                fontAsset,
-                                fontAsset.contains("Bold"),
-                                fontAsset.contains("Italic"),
-                            )
-                        }
-                    }
-                    else -> FontHandle(0)
+                } else {
+                    FontHandle(0)
                 }
 
                 val count = engine.lineObjectCount(
@@ -1352,6 +1357,8 @@ class PdfViewerViewModel(
                     originalColor = editor.textColor,
                     replaced = replaceObject,
                     fontAsset = fontAsset,
+                    boldDelta = boldDelta,
+                    italicDelta = italicDelta,
                 )
 
                 val editLineStart = clock()
@@ -1369,6 +1376,8 @@ class PdfViewerViewModel(
                     color = colorOverride,
                     matrix = cmd.matrix,
                     forceReplace = replaceObject,
+                    boldDelta = boldDelta,
+                    italicDelta = italicDelta,
                 )
                 val editLineMs = clock() - editLineStart
                 Log.d(TAG_EDIT, "apply: editLine -> $outcome")
@@ -1623,6 +1632,8 @@ class PdfViewerViewModel(
             rect.minX, rect.minY, rect.maxX, rect.maxY,
             cmd.oldText, cmd.newText, fontHandle, cmd.fontSizePt, cmd.color, cmd.matrix,
             forceReplace = cmd.replaced,
+            boldDelta = cmd.boldDelta,
+            italicDelta = cmd.italicDelta,
         )
         Log.d(TAG_EDIT, "undo/redo: editLine -> $outcome")
         if (outcome != com.redraft.pdfedit.LineEditOutcome.OK) {

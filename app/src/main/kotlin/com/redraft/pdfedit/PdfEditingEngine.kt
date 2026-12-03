@@ -144,6 +144,14 @@ interface PdfEditingEngine {
         /** Matrix override; `null` keeps the original object's matrix (its origin). */
         matrix: FloatArray?,
         forceReplace: Boolean = false,
+        /**
+         * Synthetic bold delta: `1` adds it, `-1` removes it, `0` leaves the
+         * line alone. Drawn onto the line's own text object, so the PDF's
+         * embedded font is kept.
+         */
+        boldDelta: Int = 0,
+        /** Synthetic italic delta, as [boldDelta]; a shear of the object matrix. */
+        italicDelta: Int = 0,
     ): LineEditOutcome
 }
 
@@ -196,6 +204,7 @@ class PdfEditingEngineImpl private constructor(private val context: Context) : P
         handle: Long, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float,
         expectedText: String, newText: String, fontHandle: Long, fontSizePt: Float,
         color: Int, matrix: FloatArray?, forceReplace: Boolean,
+        boldDelta: Int, italicDelta: Int,
     ): Int
 
     override suspend fun open(uri: Uri, pfd: ParcelFileDescriptor): Result<EditingHandle> = withContext(Dispatchers.IO) {
@@ -329,11 +338,14 @@ class PdfEditingEngineImpl private constructor(private val context: Context) : P
         color: Int,
         matrix: FloatArray?,
         forceReplace: Boolean,
+        boldDelta: Int,
+        italicDelta: Int,
     ): LineEditOutcome = withContext(Dispatchers.IO) {
         LineEditOutcome.fromCode(
             nativeEditLine(
                 handle.ptr, pageIndex, left, top, right, bottom,
                 expectedText, newText, fontHandle.ptr, fontSizePt, color, matrix, forceReplace,
+                boldDelta, italicDelta,
             ),
         )
     }

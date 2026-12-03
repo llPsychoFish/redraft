@@ -306,7 +306,8 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeEditLine(
     JNIEnv* env, jclass, jlong handle, jint pageIndex,
     jfloat left, jfloat top, jfloat right, jfloat bottom,
     jstring expectedText, jstring newText, jlong fontHandle,
-    jfloat fontSizePt, jint color, jfloatArray matrix, jboolean forceReplace) {
+    jfloat fontSizePt, jint color, jfloatArray matrix, jboolean forceReplace,
+    jint boldDelta, jint italicDelta) {
     jfloat* matrixValues = nullptr;
     try {
         auto* document = reinterpret_cast<EditingHandle>(handle);
@@ -327,7 +328,8 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeEditLine(
             expected, replacement,
             reinterpret_cast<FPDF_FONT>(fontHandle),
             static_cast<float>(fontSizePt), static_cast<int>(color),
-            matrixValues, forceReplace == JNI_TRUE);
+            matrixValues, forceReplace == JNI_TRUE,
+            static_cast<int>(boldDelta), static_cast<int>(italicDelta));
 
         if (matrixValues) {
             env->ReleaseFloatArrayElements(matrix, matrixValues, JNI_ABORT);

@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
     // size, colour and matrix. forceReplace forces the bundled-font path.
     const int result = TextMutation::editLine(
         &doc, 0, l, b, r, t, expected, replacement,
-        font, 0.0f, 0, nullptr, true);
+        font, 0.0f, 0, nullptr, true, 0, 0);
     std::printf("editLine (replacement) -> %d (0 = OK)\n", result);
     if (result != TextMutation::LINE_EDIT_OK) {
         std::printf("FAIL: the replacement path could not edit the line\n");

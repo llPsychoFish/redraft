@@ -18,7 +18,7 @@ int main(int argc,char**argv){
     std::u16string expected=TextMutation::lineText(pieces);
     printf("pieces=%zu expected='%s'\n",pieces.size(),u8(expected).c_str());
     float m[6]={1,0,0,1,0,0};
-    int res=TextMutation::editLine(&doc,0,l,b,r,t,expected,u16(argv[6]),nullptr,0.f,0,nullptr,false);
+    int res=TextMutation::editLine(&doc,0,l,b,r,t,expected,u16(argv[6]),nullptr,0.f,0,nullptr,false,0,0);
     printf("editLine=%d\n",res);
     if(res==0) printf("saved=%d\n",Save::saveAsCopy(&doc,argv[7]));
     return res;

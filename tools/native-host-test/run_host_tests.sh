@@ -30,6 +30,9 @@ g++ -std=c++17 -O1 -I"$HDR" -I"$SRC" "$HERE/tricky_layouts_test.cpp" \
 g++ -std=c++17 -O1 -I"$HDR" -I"$SRC" "$HERE/inplace_style_test.cpp" \
     "$SRC/EditingDocument.cpp" "$SRC/TextMutation.cpp" "$SRC/Save.cpp" \
     -L"$LIB" -l:libpdfium.so -Wl,-rpath,"$LIB" -o inplace_style_test
+g++ -std=c++17 -O1 -I"$HDR" -I"$SRC" "$HERE/faux_style_test.cpp" \
+    "$SRC/EditingDocument.cpp" "$SRC/TextMutation.cpp" "$SRC/Save.cpp" \
+    -L"$LIB" -l:libpdfium.so -Wl,-rpath,"$LIB" -o faux_style_test
 
 # The two cases from the review: a one-object line and a one-object-per-word line.
 ./line_edit_test A_single.pdf A_edited.pdf "Arnold Sampson"
@@ -47,6 +50,11 @@ FONT="$ROOT/app/src/main/assets/fonts/liberation/LiberationSans-Regular.ttf"
 # and undo puts the page's own colour back the same way.
 ./inplace_style_test A_single.pdf A_inplace.pdf
 ./inplace_style_test B_perword.pdf B_inplace.pdf
+
+# Bold and italic are drawn onto the line's own text object: the PDF's embedded
+# font stays, the glyphs thicken or lean, and undo restores the line exactly.
+./faux_style_test A_single.pdf A_styled.pdf
+./faux_style_test B_perword.pdf B_styled.pdf
 
 # Tricky layouts: one text object per line, per word, NBSP, ligatures,
 # superscript, faux bold, per character, letter-spaced, two columns, bold word

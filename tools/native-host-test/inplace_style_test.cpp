@@ -130,7 +130,7 @@ int main(int argc, char** argv) {
     const int red = static_cast<int>(0xFFFF0000u);
     const int applied = TextMutation::editLine(
         &doc, 0, l, b, r, t, expected, expected,
-        FPDF_FONT(), 0.0f, red, nullptr, false);
+        FPDF_FONT(), 0.0f, red, nullptr, false, 0, 0);
     std::printf("editLine (colour, in place) -> %d (0 = OK)\n", applied);
     if (applied != TextMutation::LINE_EDIT_OK) {
         std::printf("FAIL: the colour change could not be applied in place\n");
@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
     // Undo: the same in-place call with the colour the page had.
     const int undone = TextMutation::editLine(
         &doc, 0, l, b, r, t, expected, expected,
-        FPDF_FONT(), 0.0f, originalColor, nullptr, false);
+        FPDF_FONT(), 0.0f, originalColor, nullptr, false, 0, 0);
     std::printf("editLine (undo colour, in place) -> %d (0 = OK)\n", undone);
     if (undone != TextMutation::LINE_EDIT_OK) {
         std::printf("FAIL: undo could not restore the colour\n");

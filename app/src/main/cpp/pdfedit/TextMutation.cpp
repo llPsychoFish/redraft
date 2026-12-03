@@ -150,6 +150,54 @@ void applyFillColorOverride(FPDF_PAGEOBJECT object, int color) {
                              alpha);
 }
 
+// Synthetic (faux) style, used instead of swapping the line's font for a bundled
+// face. Recreating the text in Liberation Bold replaced the typeface the PDF came
+// with; these two draw the style onto the line's own embedded font instead.
+//
+// Bold is a fill AND stroke: the stroke uses the text's own colour and a few
+// hundredths of an em, which thickens every glyph without moving it.
+constexpr float kFauxBoldStrokeEm = 0.04f;
+// Italic is a shear of tan(12°) along the glyph's own baseline, applied through
+// the object matrix, so the origin does not move.
+constexpr float kFauxItalicShear = 0.21f;
+
+// |delta| is +1 to add the style and -1 to remove it; removal is the exact
+// inverse of addition, which is what makes undo restore the line exactly.
+void applyFauxBold(FPDF_PAGEOBJECT object, int delta) {
+    if (!object || delta == 0) return;
+    if (delta < 0) {
+        FPDFTextObj_SetTextRenderMode(object, FPDF_TEXTRENDERMODE_FILL);
+        FPDFPageObj_SetStrokeWidth(object, 0.0f);
+        return;
+    }
+
+    unsigned int r = 0;
+    unsigned int g = 0;
+    unsigned int b = 0;
+    unsigned int a = 255;
+    if (!FPDFPageObj_GetFillColor(object, &r, &g, &b, &a)) return;
+    float size = 0.0f;
+    FPDFTextObj_GetFontSize(object, &size);
+    if (size <= 0.0f) size = 10.0f;
+    FPDFPageObj_SetStrokeColor(object, r, g, b, a);
+    FPDFPageObj_SetStrokeWidth(object, std::max(0.15f, size * kFauxBoldStrokeEm));
+    FPDFTextObj_SetTextRenderMode(object, FPDF_TEXTRENDERMODE_FILL_STROKE);
+}
+
+void applyFauxItalic(FPDF_PAGEOBJECT object, int delta) {
+    if (!object || delta == 0) return;
+    FS_MATRIX matrix = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
+    if (!FPDFPageObj_GetMatrix(object, &matrix)) return;
+    const float shear = delta > 0 ? kFauxItalicShear : -kFauxItalicShear;
+    // The matrix maps text space to page space as
+    // x' = a*x + c*y + e, y' = b*x + d*y + f, so adding to c and d shears the
+    // glyphs along their own baseline: the baseline origin stays put and the
+    // opposite shear undoes this one exactly.
+    matrix.c += shear * matrix.a;
+    matrix.d += shear * matrix.b;
+    FPDFPageObj_SetMatrix(object, &matrix);
+}
+
 // Recreate |object| as a new text object with |font| (or its own font when the
 // handle is null). Returns the new object, or null when nothing was changed.
 FPDF_PAGEOBJECT replaceObjectPointer(FPDF_PAGE page, EditingDocument* doc,
@@ -469,7 +517,8 @@ int editLine(EditingDocument* doc, int pageIndex,
              const std::u16string& expectedLineText,
              const std::u16string& newText,
              FPDF_FONT font, float fontSizePt,
-             int color, const float* matrix, bool forceReplace) {
+             int color, const float* matrix, bool forceReplace,
+             int boldDelta, int italicDelta) {
     if (!doc || !doc->docPtr()) return LINE_EDIT_NO_OBJECTS;
     FPDF_PAGE page = doc->loadPage(pageIndex);
     if (!page) return LINE_EDIT_NO_OBJECTS;
@@ -536,18 +585,28 @@ int editLine(EditingDocument* doc, int pageIndex,
     // overrides, so the fill colour is written directly instead of recreating
     // the object (which would lose the embedded font).
     bool mutated = false;
+    FPDF_PAGEOBJECT target = nullptr;
     if (!forceReplace) {
         mutated = FPDFText_SetText(first, wideString(newText)) != 0;
-        if (mutated) applyFillColorOverride(first, color);
+        if (mutated) {
+            applyFillColorOverride(first, color);
+            target = first;
+        }
     }
     if (!mutated) {
-        mutated = replaceObjectPointer(page, doc, first, newText, font, fontSizePt,
-                                       color, matrix) != nullptr;
+        target = replaceObjectPointer(page, doc, first, newText, font, fontSizePt,
+                                       color, matrix);
+        mutated = target != nullptr;
     }
     if (!mutated) {
         doc->closePage(page);
         return LINE_EDIT_SET_TEXT_FAILED;
     }
+
+    // Bold and italic are drawn onto the object that now carries the line's text,
+    // which keeps that object's embedded font (the PDF's own typeface).
+    applyFauxBold(target, boldDelta);
+    applyFauxItalic(target, italicDelta);
 
     // Remove the rest of the line, each object exactly once.
     for (FPDF_PAGEOBJECT other : others) {

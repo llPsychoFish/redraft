@@ -85,18 +85,25 @@ int lineFillColor(EditingDocument* doc, int pageIndex,
 // Edit the whole line. The concatenated piece texts must equal
 // |expectedLineText| with all whitespace removed; otherwise nothing is changed.
 // The leftmost piece receives the whole new text; the other pieces are removed.
-// When |forceReplace| is true (a size or bold/italic change) the first piece is
-// recreated with |font|/|fontSizePt|/|color| instead of reusing its own font.
-// Otherwise the text is set in place, the object keeps its font, and |color|
-// (when its alpha is non-zero) is written onto that object as its fill colour.
+// When |forceReplace| is true (a size change) the first piece is recreated with
+// |font|/|fontSizePt|/|color| instead of reusing its own font; a null |font|
+// recreates it with its own embedded font. Otherwise the text is set in place
+// and the object keeps its font. |color| (when its alpha is non-zero) is written
+// onto the object as its fill colour.
 // Overrides are opt-in, as in replaceTextObject: <= 0 size, alpha-0 colour and a
 // null matrix all mean "keep what the original object has".
+//
+// |boldDelta| and |italicDelta| are synthetic-style deltas: +1 adds the style,
+// -1 removes it, 0 leaves the object alone. The line keeps its own embedded
+// font in every case — bold is a fill+stroke and italic a shear of the object's
+// matrix — so a style change never replaces the PDF's typeface.
 int editLine(EditingDocument* doc, int pageIndex,
              float left, float bottom, float right, float top,
              const std::u16string& expectedLineText,
              const std::u16string& newText,
              FPDF_FONT font, float fontSizePt,
-             int color, const float* matrix, bool forceReplace);
+             int color, const float* matrix, bool forceReplace,
+             int boldDelta, int italicDelta);
 
 } // namespace TextMutation
 
