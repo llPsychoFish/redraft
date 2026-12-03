@@ -22,6 +22,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -53,14 +55,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.redraft.data.DocumentHandle
 import com.redraft.pdfcore.PdfPageGeometry
 import com.redraft.pdfcore.PdfPoint
+import com.redraft.pdfcore.PdfRect
 import com.redraft.pdfcore.PdfViewportTransform
 import com.redraft.pdfcore.ViewportState
+import com.redraft.pdfcore.selection.TextPageLayout
 import com.redraft.pdfcore.selection.TapTolerance
+import android.util.Log
 import com.redraft.ui.MIN_ZOOM
 import com.redraft.ui.PdfViewerViewModel
 import com.redraft.ui.settings.SettingsViewModel
 import com.redraft.ui.viewer.SelectionOverlay
 import com.redraft.ui.viewer.SelectionOverlayState
+import com.redraft.ui.viewer.reselectEditedLine
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -81,6 +87,7 @@ fun PdfViewerScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val handle by viewModel.handle.collectAsStateWithLifecycle()
     val selectionState by viewModel.selectionState.collectAsStateWithLifecycle()
+    val editMode by viewModel.editMode.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     // The cache is OWNED by the ViewModel, not by this composition: leaving the viewer to open
     // the page overview must not throw away every rendered page, and recycling happens in
@@ -149,6 +156,54 @@ fun PdfViewerScreen(
             }
         }
 
+        // RESELECTION AFTER EDIT (D-305): When text layout for the selected page changes
+        // after an edit commit, reselect the edited line at the same position.
+        val selection = selectionState
+        val blockIdsByPageFlow = viewModel.blockIdsByPageFlow
+        LaunchedEffect(selection, editMode) {
+            if (selection == null || !editMode) return@LaunchedEffect
+            val pageIndex = selection.pageIndex
+            val baselineRect = selection.selectedLine?.rect ?: return@LaunchedEffect
+            val tolerance = TapTolerance(horizontalPx = 8f, minLineHeightPx = 32f)
+            
+            // Observe blockIds changes for the selected page - this signals layout is ready
+            snapshotFlow { blockIdsByPageFlow.value[pageIndex] }
+                .distinctUntilChanged()
+                .collect { blockIds: Map<Int, String>? ->
+                    // Also check that the layout is actually available
+                    val newLayout = viewModel.getTextLayout(pageIndex)
+                    newLayout?.let {
+                        val viewport = ViewportState(uiState.zoom, uiState.panX, 0f)
+                        val pageSize = uiState.pageSizes.firstOrNull { it.pageIndex == pageIndex }
+                        val transform = pageSize?.let {
+                            val base = it.slotBaseSizePx(viewportWidthPx)
+                            PdfViewportTransform(
+                                pageWidthPt = it.widthPt,
+                                pageHeightPt = it.heightPt,
+                                rotationDegrees = it.rotationDegrees,
+                                renderedWidthPx = base.widthPx,
+                                renderedHeightPx = base.heightPx,
+                                cropOriginX = it.cropBox.minX,
+                                cropOriginY = it.cropBox.minY,
+                            )
+                        } ?: return@collect
+                        
+                        reselectEditedLine(
+                            pageIndex = pageIndex,
+                            baselineRect = baselineRect,
+                            newLayout = newLayout,
+                            viewport = viewport,
+                            transform = transform,
+                            tolerance = tolerance,
+                            blockIdsByPage = blockIds,
+                            onSelectionChange = { newState ->
+                                viewModel.updateSelection(newState)
+                            }
+                        )
+                    }
+                }
+        }
+
         if (uiState.pageCount == 0) {
             Box(
                 contentAlignment = Alignment.Center,
@@ -192,6 +247,10 @@ fun PdfViewerScreen(
                     key = { it },
                     contentType = { "pdf-page" },
                 ) { pageIndex ->
+                    val renderVersion by viewModel.renderVersionFlow(pageIndex).collectAsState(initial = 0)
+                    val documentGeneration by viewModel.documentGeneration.collectAsState(initial = 0)
+                    val editedPageGeometry by viewModel.editedPageGeometry.collectAsState()
+                    val pageGeometryOverride = editedPageGeometry?.let { (idx, geom) -> if (idx == pageIndex) geom else null }
                     PdfPageItem(
                         pageIndex = pageIndex,
                         pageCount = uiState.pageCount,
@@ -202,9 +261,15 @@ fun PdfViewerScreen(
                         cache = cache,
                         selectionState = selectionState,
                         tapTolerance = tapTolerance,
+                        editMode = editMode,
+                        viewModel = viewModel,
+                        renderVersion = renderVersion,
+                        documentGeneration = documentGeneration,
+                        pageGeometryOverride = pageGeometryOverride,
                         onTap = { tapScreen, pageIdx, viewport, transform, tolerance ->
                             viewModel.onTap(tapScreen, pageIdx, viewport, transform, tolerance)
                         },
+                        onDoubleTapSelectedLine = { viewModel.onEditText() },
                         modifier = Modifier.padding(vertical = 8.dp),
                     )
                 }
@@ -422,7 +487,13 @@ private fun PdfPageItem(
     cache: PageBitmapCache,
     selectionState: SelectionOverlayState?,
     tapTolerance: TapTolerance,
+    editMode: Boolean,
+    viewModel: PdfViewerViewModel,
+    renderVersion: Int,
+    documentGeneration: Int,
+    pageGeometryOverride: com.redraft.pdfcore.PdfPageGeometry?,
     onTap: (PdfPoint, Int, ViewportState, PdfViewportTransform, TapTolerance) -> Unit,
+    onDoubleTapSelectedLine: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Where the LIVE zoom would render.
@@ -432,15 +503,33 @@ private fun PdfPageItem(
     // a gesture: a re-render only happens once the pinch settles, so crossing a
     // bucket boundary must NOT drop the bitmap (that blanked the page to the
     // grey placeholder mid-pinch).
-    var rendered by remember(pageIndex, handle) {
-        val cached = cache.acquire(PageKey(pageIndex, liveBucket))
-        mutableStateOf(cached?.let { RenderedPage(it, liveBucket) })
+    // Keyed on the PAGE only. Neither the render version nor the document
+    // handle may recreate this state: Apply swaps the handle straight from old
+    // to new (never through null) and bumps the version before the new bitmap
+    // is visible. Recreating here is exactly what blanked the page to the grey
+    // placeholder and started a competing render (gap 1 / D-305 cross-fade).
+    // The DisposableEffect(drawnBitmap) below keeps the old bitmap claim alive
+    // after invalidateEditedPage recycles the cache entry, so it can stay on
+    // screen until the new one is published.
+    var rendered by remember(pageIndex) {
+        val cached = cache.acquire(PageKey(pageIndex, liveBucket), renderVersion)
+        mutableStateOf(cached?.let { RenderedPage(it, liveBucket, renderVersion) })
     }
-    // Keyed on the HANDLE as well as the page (02-REVIEW CR-02). A Lazy item
-    // survives a document swap, so keying on the page alone kept the PREVIOUS
-    // document's geometry - size, rotation and CropBox - for every tap,
-    // overlay quad and render dimension drawn on the reused slot.
-    var pageSize by remember(pageIndex, handle) { mutableStateOf<PdfPageGeometry?>(null) }
+
+    // Only a REAL document change resets the pixels. openInternal calls
+    // closeDocument() first, which sets the handle to null before publishing a
+    // different one; an edit reopen never passes through null. Do NOT add
+    // `handle` or `renderVersion` to the `remember(pageIndex)` key above.
+    LaunchedEffect(handle) {
+        if (handle == null) rendered = null
+    }
+
+    // Geometry state keyed on PAGE only (not handle). An edit reopen never
+    // passes through null, so the old geometry survives the handle swap.
+    // sizeGeneration tracks which document generation this cached size belongs to.
+    // -1 guarantees the first fetch runs because no document generation is negative.
+    var pageSize by remember(pageIndex) { mutableStateOf<PdfPageGeometry?>(null) }
+    var sizeGeneration by remember(pageIndex) { mutableIntStateOf(-1) }
     var renderTick by remember { mutableIntStateOf(0) }
 
     // The bucket the bitmap on screen was actually rendered at. This is NOT the
@@ -465,14 +554,39 @@ private fun PdfPageItem(
         onDispose { if (drawn != null) cache.releaseDisplay(drawn) }
     }
 
-    // Load the page's intrinsic size/rotation for THIS handle. The effect is
-    // keyed on the handle too, and does not skip a refetch: after a document
-    // swap the slot must be re-measured, not keep the stale geometry (CR-02).
-    LaunchedEffect(handle, pageIndex) {
+    // Fetch geometry only when PageSizeFetchPolicy says so.
+    // Uses the override from the ViewModel (edited page) when available,
+    // otherwise gates the JNI call on document generation.
+    //
+    // Note: `handle` is deliberately NOT in the key list. An edit reopen swaps
+    // the handle straight from old to new (never through null), so keying on
+    // `handle` would re-run this effect for every page on every edit, causing
+    // unedited pages to refetch geometry. We key on documentGeneration instead:
+    // it only changes on a real document open, when every page legitimately
+    // needs its geometry re-queried. The edited page uses pageGeometryOverride
+    // instead of a JNI call.
+    LaunchedEffect(pageIndex, documentGeneration, pageGeometryOverride) {
         val current = handle ?: return@LaunchedEffect
+        val hasOverride = pageGeometryOverride != null
+        val shouldFetch = shouldFetchPageSize(
+            sizeGeneration = sizeGeneration,
+            documentGeneration = documentGeneration,
+            hasPageSize = pageSize != null,
+            hasEditedPageOverride = hasOverride,
+        )
+        if (hasOverride) {
+            pageSize = pageGeometryOverride
+            // No JNI call; mark this generation as fetched so we don't refetch
+            // when the override switches to a different page.
+            sizeGeneration = documentGeneration
+            return@LaunchedEffect
+        }
+        if (!shouldFetch) return@LaunchedEffect
+        Log.d("RedraftEdit", "step=apply:page-size-refetch page=$pageIndex")
         pageSize = withContext(Dispatchers.IO) {
             current.pageSize(pageIndex)
         }
+        sizeGeneration = documentGeneration
     }
 
     // The transform is the ONLY place rotation and the CropBox offset live
@@ -516,18 +630,47 @@ private fun PdfPageItem(
     //
     // `rendered` is deliberately NOT an effect key: setting it must not
     // re-trigger the effect (the guard below already handles the no-op case).
-    LaunchedEffect(handle, pageIndex, renderTick, transform) {
+    LaunchedEffect(handle, pageIndex, renderVersion, renderTick, transform) {
         val current = handle ?: return@LaunchedEffect
         val target = scaleBucketForZoom(zoom)
-        if (rendered?.bucket == target) return@LaunchedEffect
+
+        // The ViewModel stores the edited bitmap BEFORE bumping the version.
+        // Consume that version-tagged entry first; a hit means the edit already
+        // has its one and only render, so the item must not render again.
+        val fresh = cache.acquire(PageKey(pageIndex, target), renderVersion)
+        if (fresh != null) {
+            val shown = rendered
+            if (shown?.bitmap !== fresh ||
+                shown.bucket != target ||
+                shown.version != renderVersion
+            ) {
+                rendered = RenderedPage(fresh, target, renderVersion)
+            }
+            return@LaunchedEffect
+        }
+
+        // No published bitmap: keep the pixels already on screen if they are
+        // current for this bucket and version, otherwise render locally (zoom
+        // settle, first load). needsLocalRender owns this decision.
+        val shouldRender = needsLocalRender(
+            renderedBucket = rendered?.bucket ?: -1,
+            renderedVersion = rendered?.version ?: -1,
+            targetBucket = target,
+            renderVersion = renderVersion,
+            freshBitmapAvailable = false,
+        )
+        if (!shouldRender) return@LaunchedEffect
+
         val dimensions = transform?.renderedSize(renderedZoomForBucket(target))
             ?: return@LaunchedEffect
         if (dimensions.widthPx <= 0 || dimensions.heightPx <= 0) return@LaunchedEffect
         val renderedBitmap = withContext(Dispatchers.IO) {
             current.renderPage(pageIndex, dimensions.widthPx, dimensions.heightPx)
         }
-        cache.put(PageKey(pageIndex, target), renderedBitmap)
-        rendered = RenderedPage(renderedBitmap, target)
+        // Always tag the local render with the CURRENT version (T-04-01);
+        // an unversioned entry would let a stale bitmap win the freshness test.
+        cache.put(PageKey(pageIndex, target), renderedBitmap, renderVersion)
+        rendered = RenderedPage(renderedBitmap, target, renderVersion)
     }
 
     // Fallback (letter) aspect until the page size loads, so layout never jumps to zero.
@@ -652,6 +795,38 @@ private fun PdfPageItem(
                                 // CR-01: use lift position (upPosition) rather than
                                 // down position for tap detection — this resolves the
                                 // "tap selects nothing / adjacent line" on-device defect.
+                                // Check for double-tap on already-selected line (D-301-shortcut)
+                                val isSelectedPage = selectionState?.pageIndex == pageIndex
+                                val isSelectedLine = if (isSelectedPage && editMode) {
+                                    // Perform hit test at tap position to check if it's the same line
+                                    val layout = viewModel.getTextLayout(pageIndex)
+                                    layout?.let { textLayout ->
+                                        val hitResult = com.redraft.pdfcore.selection.hitTest(
+                                            com.redraft.pdfcore.PdfPoint(upPosition.x, upPosition.y),
+                                            textLayout,
+                                            latestViewport.value,
+                                            latestTransform.value,
+                                            latestTolerance.value,
+                                        )
+                                        hitResult?.let { result ->
+                                            // Same LINE means the same character range. A
+                                            // blockId identifies the whole paragraph, so a tap on
+                                            // another line of that paragraph used to reopen the
+                                            // editor for the previous line.
+                                            val selectedLine = selectionState?.selectedLine
+                                            selectedLine != null &&
+                                                result.line.firstCharIndex == selectedLine.firstCharIndex &&
+                                                result.line.chars.lastOrNull()?.index ==
+                                                selectedLine.chars.lastOrNull()?.index
+                                        } ?: false
+                                    } ?: false
+                                } else false
+
+                                if (isSelectedPage && isSelectedLine && editMode) {
+                                    onDoubleTapSelectedLine()
+                                    return@awaitEachGesture
+                                }
+
                                 onTap(
                                     PdfPoint(upPosition.x, upPosition.y),
                                     pageIndex,

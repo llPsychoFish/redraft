@@ -3,8 +3,8 @@ package com.redraft.ui.viewer
 import android.graphics.Bitmap
 
 /**
- * A page as it is actually rendered: the bitmap on screen and the zoom
- * bucket that bitmap was rendered at.
+ * A page as it is actually rendered: the bitmap on screen, the zoom bucket
+ * that bitmap was rendered at, and the render version that produced it.
  *
  * The bucket deliberately lags the live zoom during a gesture. A re-render
  * only happens once the pinch settles (D-09), so this pair is the single
@@ -15,7 +15,33 @@ import android.graphics.Bitmap
 data class RenderedPage(
     val bitmap: Bitmap,
     val bucket: Int,
+    // Default keeps older constructions valid. Page items must always pass the
+    // current renderVersion: an unversioned (-1) entry would let a stale bitmap
+    // win the freshness check (T-04-01).
+    val version: Int = -1,
 )
+
+/**
+ * Decides whether the page item must render the page itself.
+ *
+ * A fresh, version-tagged bitmap published by the ViewModel wins immediately —
+ * the item must never start a competing render for the same edit. When there is
+ * no fresh bitmap, the old pixels already on screen still win if they are for
+ * the target bucket at the current render version: that keeps the page visible
+ * (no grey placeholder) while Apply publishes the new bitmap. Only a genuine
+ * mismatch renders locally.
+ */
+fun needsLocalRender(
+    renderedBucket: Int,
+    renderedVersion: Int,
+    targetBucket: Int,
+    renderVersion: Int,
+    freshBitmapAvailable: Boolean,
+): Boolean = when {
+    freshBitmapAvailable -> false
+    renderedBucket == targetBucket && renderedVersion == renderVersion -> false
+    else -> true
+}
 
 /**
  * The zoom factor a bitmap of [bucket] was rendered at.

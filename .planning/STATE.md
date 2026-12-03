@@ -1,20 +1,20 @@
 ---
-gsd_state_version: 1.0
+gsd_state_version: "1.0"
 milestone: v1.0
-milestone_name: milestone
-current_phase: 02
+current_phase: 03
+current_phase_name: text-editing-mvp
 status: in_progress
-stopped_at: Phase 02 plan 03 complete — verification gaps outside its scope remain (CR-05 overview dp sizing, drift-session fixes 1-5, TextExtractionTest.kt, on-device UAT)
-last_updated: "2026-11-03T15:20:00.000Z"
-last_activity: 2026-11-03
-last_activity_desc: Phase 02 plan 03 (gap closure) executed
+stopped_at: Completed 03-03-PLAN.md
+last_updated: "2026-11-06T16:07:07.051Z"
+last_activity: 2026-11-06
+last_activity_desc: plan 03-01 tracer executed
+state_head: 9fad27d4f64d15d75513ecd8d886ed05db0c487d
 progress:
   total_phases: 6
-  completed_phases: 2
-  total_plans: 25
-  completed_plans: 25
-current_phase_name: Selection & Hit-Testing
-state_head: 6ebf772
+  completed_phases: 3
+  total_plans: 29
+  completed_plans: 29
+milestone_name: milestone
 ---
 
 # Project State
@@ -24,16 +24,16 @@ state_head: 6ebf772
 See: .planning/PROJECT.md (updated 2026-10-16)
 
 **Core value:** Editing existing PDF content must actually work — true content editing inside PDFs, not annotation.
-**Current focus:** Phase 02 — Selection & Hit-Testing
+**Current focus:** Phase 03 — Text Editing MVP
 
 ## Current Position
 
-Phase: 02 — selection & hit-testing (plans executed, verification gaps remain)
+Phase: 03 — text-editing-mvp (plan 1 of 3 complete)
 Plan: 3 of 3
-Status: Plan 02-03 (gap closure) complete; remaining gaps belong to verification, not to a plan
-Last activity: 2026-11-03 — plan 02-03 gap closure executed
+Status: Tracer plan (03-01) complete; vertical slice proven
+Last activity: 2026-11-11 - Completed quick task 261111-ptx: Phase 3 text editing fixes
 
-Progress: [████████░░] 83% - Phases 1 and 01.1 complete; Phase 2 plans done, verification open (6 phases in the milestone, 2 done)
+Progress: [█████████░] 92% - Phases 1, 01.1, 2 complete; Phase 3 plan 1 done
 
 ## Performance Metrics
 
@@ -65,6 +65,10 @@ Progress: [████████░░] 83% - Phases 1 and 01.1 complete; Pha
 | Phase 1 P01-02 | 0 | 3 tasks | 13 files |
 | Phase 1 P01-03 | 0 | 3 tasks | 12 files |
 | Phase quick-01 P01 | 3min | 3 tasks | 2 files |
+| Phase 02 Pgap-closure | 1800 | 3 tasks | 4 files |
+| Phase 03 P01 | 4200 | 3 tasks | 27 files |
+| Phase 03-text-editing-mvp P02 | 3600 | 3 tasks | 25 files |
+| Phase 03 P03 | 5400 | 3 tasks | 15 files |
 
 ## Accumulated Context
 
@@ -83,6 +87,35 @@ Recent decisions affecting current work:
 - 2026-10-17: Zoom clamped to [1f, 5f] and quantized to Z_00_SCALE_BUCKETS; pinch live-scales the cached bitmap and re-renders only after a 250 ms settle
 - 2026-11-03: A selection tap is detected on finger LIFT (unconsumed, single pointer, under the long-press timeout, within touch slop) rather than on pointer-down; the page slot's geometry is remembered with the document handle key and refetched on handle change
 - 2026-11-03: Only extraction and `groupBlocks` leave Main in the ViewModel — the layout LRU, per-page states and job map are Main-confined, and extraction is never started from Read mode
+- [Phase 02]: JNI module uses byte-array font loading instead of file descriptors for testability
+- [Phase 02]: Content resolver provider injected for testability; editing engine only initializes when provider present
+- [Phase 02]: Tracer uses Path A only (FPDFText_SetText) with objectIndex=0 stub; Path B and proper charIndex→objectIndex mapping deferred to Plan 03-02
+- [Phase 02]: Editor panel uses defaults for keyboardOptions/keyboardActions (Compose 1.12 API)
+- [Phase 02]: Command stack uses per-commit granularity with EditCommand.inverse() for undo/redo
+- [Phase 02]: Targeted cache invalidation via PageBitmapCache.invalidatePage() + ThumbnailCache.invalidate()
+- [Phase 02]: Reselection via SelectionOverlay.reselectEditedLine() using baselineRect center hit-test
+- [Phase 02]: PdfEditModule lazy native load via double-checked locking
+- [Phase 02]: Modifier.semantics { contentDescription } with pre-resolved string (Modifier.contentDescription unavailable)
+- [Phase 03]: JNI replaceTextObject accepts FontHandle instead of fontName string for bundled font reuse
+- [Phase 03]: Font fallback analysis runs on every keystroke in updateEditorState for live feedback
+- [Phase 03]: Subset fonts (^[A-Z]{6}\+) always trigger bundled Liberation fallback for safety
+- [Phase 03]: Standard 14 fonts keep original only for WinAnsi chars; non-WinAnsi to Liberation
+- [Phase 03]: Unsupported chars (outside U+0020..U+024F) disable Apply with specific notice
+- [Phase 03]: findObjectIndexForCharIndex runs in coroutine (suspend) for JNI calls
+- [Phase 03]: Font cache keyed by Liberation variant name (e.g., LiberationSerifBoldItalic)
+- [Phase 03]: SIL OFL 1.1 license added to AboutScreen open-source notices
+- [Phase 03]: Cross-fade re-render: old bitmap cross-fades to new (200ms FastOutSlowInEasing), no white flash
+- [Phase 03]: Safe reopen: new doc verified (pageCount>0, can render page 0) before closing old doc
+- [Phase 03]: Failure handling: failed save/reopen keeps old doc, emits EditFailed snackbar, editor retains draft, stacks unchanged
+- [Phase 03]: Rotation survival: all edit state (draft, caret, stacks, selection) in ViewModel StateFlows
+- [Phase 03]: Double-tap: hit-test verifies tap on same selected line (blockId or charIndex range) in Edit mode
+- [Phase 03]: Non-editable lines: disabled Edit action with snackbar 'This text can't be edited: vertical or right-to-left text'
+- [Phase 03]: BackHandler precedence: editor → selection → edit mode → viewer (enabled only in Edit mode)
+- [Phase 03]: Targeted cache invalidation: bitmap (all buckets), thumbnail, text layout for edited page only
+- [Phase 03]: Reselection fallback: exact hit-test → nearest line by vertical distance → clear selection
+- [Phase 03]: Command stack rollback on failure: popAndExecute snapshots and restores stacks on exception
+- [Phase 03]: KeyboardOptions: Done action, Sentences capitalization, focusRequester on panel appear
+- [Phase 03]: String resources: all editor strings externalized, no hardcoded text
 
 ### Pending Todos
 
@@ -121,9 +154,10 @@ None yet.
 | Category | Item | Status | Deferred At |
 |----------|------|--------|-------------|
 | VIEWER-06 (Phase 1 wiring) | The page's `/Rotate` never reaches `PdfViewportTransform`: `PdfDocumentHandle.pageSize` stores PDFium's `getPageRotation()` — an **index 0..3**, not degrees — in a field named `rotationDegrees`, so `normalizeRotation` collapses it to 0 and the 90/270 arms of the transform are unreachable in production (`pdfcore/src/main/kotlin/com/redraft/pdfcore/PdfDocumentHandle.kt:50`). No Phase-1 user-visible impact (PDFium's width/height are already rotated, so pages display correctly); it lands on Phase 2's hit-testing. **Fix it at the source** and do NOT swap the dimensions twice — a naive "1 -> 90" would double-swap. | Deferred to Phase 2 — recorded in ROADMAP.md's Phase 2 section ("Carried from Phase 1") | 2026-10-20 (phase 01 re-verification) |
+| 261111-ptx | Fix Phase 3 text editing: reachable Edit-text action, docked editor panel, engine wiring, real native PDFium build and bounds+text object matching | 2026-11-11 | 8a780ba, 4d2dc2c, e890361 | [261111-ptx-phase3-text-editing-fixes](./quick/261111-ptx-phase3-text-editing-fixes/) |
 
 ## Session Continuity
 
-Last session: 2026-11-03T15:20:00.000Z
-Stopped at: Phase 02 plan 03 complete — the remaining Phase 2 work is verification debt, not an unexecuted plan
-Resume file: .planning/phases/02-selection-hit-testing/02-03-SUMMARY.md
+Last session: 2026-11-06T16:07:06.780Z
+Stopped at: Completed 03-03-PLAN.md
+Resume file: None

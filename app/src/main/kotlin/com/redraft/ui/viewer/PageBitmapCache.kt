@@ -52,6 +52,9 @@ fun scaleBucketForZoom(zoom: Float): Int {
  * under a key cannot release the claim held by the drawer that is still
  * painting the previous bitmap.
  */
+/** Sentinel meaning "accept whatever version is cached" (no version check). */
+private const val VERSION_ANY = -1
+
 class PageBitmapCache(
     maxBytes: Long = Runtime.getRuntime().maxMemory() / 8,
     private val mainHandler: Handler? = try { Handler(Looper.getMainLooper()) } catch (_: Throwable) { null },
@@ -61,6 +64,12 @@ class PageBitmapCache(
 
     /** Bitmaps nothing references any more, waiting to be freed safely. */
     private val pendingRecycle = LinkedHashSet<Bitmap>()
+
+    /** Pages that have been invalidated and need cross-fade on next render. */
+    private val invalidatedPages = mutableSetOf<Int>()
+
+    /** Render version that produced each cached bitmap; a mismatch means stale. */
+    private val pageVersions = mutableMapOf<PageKey, Int>()
 
     private var recycled = 0
     private var recycleScheduled = false
@@ -98,24 +107,48 @@ class PageBitmapCache(
      * Returns the cached bitmap for [key], or null when it has not been
      * rendered yet.
      *
+     * When [expectedVersion] is not [VERSION_ANY], the bitmap is only returned
+     * if it was produced by that render version; a mismatch means the bitmap
+     * belongs to a previous handle/version and is treated as "not rendered".
      * No claim is taken here: the drawer takes its display claim in
-     * [retainDisplay] for the bitmap it actually paints, which is the only
-     * bitmap that must be kept alive.
+     * [retainDisplay] for the bitmap it actually paints.
      */
-    fun acquire(key: PageKey): Bitmap? {
+    fun acquire(key: PageKey, expectedVersion: Int = VERSION_ANY): Bitmap? {
         synchronized(lru) {
-            return lru.get(key)
+            val b = lru.get(key)
+            if (b == null) return null
+            if (expectedVersion != VERSION_ANY && pageVersions[key] != expectedVersion) return null
+            return b
         }
     }
 
     /**
-     * Stores [bitmap] as the rendering for [key].
+     * Returns any cached bitmap for [pageIndex], whatever the zoom bucket.
+     *
+     * Used after an edit to re-render at the size the page was last drawn at;
+     * the exact bucket may have been evicted while another one survives.
+     */
+    fun acquireAny(pageIndex: Int): Bitmap? {
+        synchronized(lru) {
+            return try {
+                lru.snapshot().entries
+                    .firstOrNull { it.key.pageIndex == pageIndex }
+                    ?.value
+            } catch (_: Throwable) {
+                // Ignore unmocked android.util.LruCache in JVM unit tests
+                null
+            }
+        }
+    }
+
+    /**
+     * Stores [bitmap] as the rendering for [key] produced by [version].
      *
      * The cache claim is taken before the bitmap enters the LRU, so a
      * high-zoom bitmap that exceeds the whole byte budget and is evicted
      * immediately still has a claim that the drawer can add to.
      */
-    fun put(key: PageKey, bitmap: Bitmap) {
+    fun put(key: PageKey, bitmap: Bitmap, version: Int = VERSION_ANY) {
         synchronized(lru) {
             val existing = lru.get(key)
             // Re-storing the very same instance keeps the slot's claim; taking
@@ -123,6 +156,7 @@ class PageBitmapCache(
             if (existing !== bitmap) {
                 refs.retainForCache(bitmap)
             }
+            pageVersions[key] = version
             lru.put(key, bitmap)
         }
     }
@@ -156,6 +190,43 @@ class PageBitmapCache(
             } catch (_: Throwable) {
                 // Ignore unmocked android.util.LruCache in JVM unit tests
             }
+        }
+        invalidatedPages.clear()
+        pageVersions.clear()
+    }
+
+    /**
+     * Invalidates all cached bitmaps for [pageIndex] across all zoom buckets.
+     * Marks the page for cross-fade on next render.
+     * Called after an edit commits and the rendering document is reopened.
+     */
+    fun invalidatePage(pageIndex: Int) {
+        synchronized(lru) {
+            try {
+                val keysToRemove = lru.snapshot().keys.filter { it.pageIndex == pageIndex }
+                for (key in keysToRemove) {
+                    val bitmap = lru.get(key)
+                    if (bitmap != null) {
+                        refs.releaseFromCache(bitmap)
+                        recycleIfUnreferenced(bitmap)
+                    }
+                    lru.remove(key)
+                    pageVersions.remove(key)
+                }
+                invalidatedPages.add(pageIndex)
+            } catch (_: Throwable) {
+                // Ignore unmocked android.util.LruCache in JVM unit tests
+            }
+        }
+    }
+
+    /**
+     * Checks if a page was invalidated and needs cross-fade.
+     * Clears the flag after checking.
+     */
+    fun checkAndClearInvalidated(pageIndex: Int): Boolean {
+        synchronized(lru) {
+            return invalidatedPages.remove(pageIndex)
         }
     }
 
