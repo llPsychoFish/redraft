@@ -5,6 +5,37 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
+ * Largest page bitmap Redraft will ask PDFium to allocate.
+ *
+ * Android refuses to draw a bitmap whose byte count exceeds ~100 MB
+ * (`Canvas: trying to draw too large`), and very large textures are also
+ * rejected by some GPUs. At the 5x zoom bucket a fit-width page can otherwise
+ * ask for 150-350 MB, which crashes on rotation or settle. 64 MB (16.7 M px)
+ * keeps a comfortable margin; the page is drawn scaled to the live zoom, so a
+ * capped bitmap only softens extreme zoom instead of failing.
+ */
+const val MAX_RENDER_PIXELS: Int = 16_777_216
+const val MAX_RENDER_EDGE_PX: Int = 8192
+
+/** Fits [widthPx] x [heightPx] inside the render budget, preserving aspect. */
+fun clampRenderSize(widthPx: Int, heightPx: Int): RenderedSize {
+    if (widthPx <= 0 || heightPx <= 0) {
+        return RenderedSize(widthPx.coerceAtLeast(1), heightPx.coerceAtLeast(1))
+    }
+    val areaScale = kotlin.math.sqrt(
+        MAX_RENDER_PIXELS.toDouble() / (widthPx.toDouble() * heightPx.toDouble()),
+    ).toFloat()
+    val edgeScale = MAX_RENDER_EDGE_PX.toFloat() / maxOf(widthPx, heightPx)
+    val scale = minOf(1f, areaScale, edgeScale)
+    if (scale >= 1f) return RenderedSize(widthPx, heightPx)
+    return RenderedSize(
+        (widthPx * scale).roundToInt().coerceAtLeast(1),
+        (heightPx * scale).roundToInt().coerceAtLeast(1),
+    )
+}
+
+
+/**
  * Axis-aligned rectangle in ABSOLUTE PDF user space (origin bottom-left, y up, points).
  *
  * Binding rect types never cross into this class: their field names are assigned
@@ -104,6 +135,7 @@ data class PdfPageGeometry(
             heightPx = baseHeightPx.coerceAtLeast(1),
         )
     }
+
 
     companion object {
         /** Defensive last resort when a page reports no usable box (never observed in practice). */
