@@ -103,6 +103,22 @@ interface PdfEditingEngine {
         bottom: Float,
     ): Float
 
+    /**
+     * The line's fill colour as ARGB (`FPDFPageObj_GetFillColor` on its first
+     * text object), or `0` when PDFium reports none.
+     *
+     * The text extraction never supplies a colour, so the editor reads it here;
+     * undo restores this exact colour instead of assuming black.
+     */
+    suspend fun lineFillColor(
+        handle: EditingHandle,
+        pageIndex: Int,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+    ): Int
+
     /** Trivial PDFium call proving symbols resolve; used by the self-test screen. */
     suspend fun pdfiumTest(): String
 
@@ -128,6 +144,14 @@ interface PdfEditingEngine {
         /** Matrix override; `null` keeps the original object's matrix (its origin). */
         matrix: FloatArray?,
         forceReplace: Boolean = false,
+        /**
+         * Synthetic bold delta: `1` adds it, `-1` removes it, `0` leaves the
+         * line alone. Drawn onto the line's own text object, so the PDF's
+         * embedded font is kept.
+         */
+        boldDelta: Int = 0,
+        /** Synthetic italic delta, as [boldDelta]; a shear of the object matrix. */
+        italicDelta: Int = 0,
     ): LineEditOutcome
 }
 
@@ -172,11 +196,15 @@ class PdfEditingEngineImpl private constructor(private val context: Context) : P
     private external fun nativeLineFontSize(
         handle: Long, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float,
     ): Float
+    private external fun nativeLineFillColor(
+        handle: Long, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float,
+    ): Int
     private external fun nativePdfiumTest(): String
     private external fun nativeEditLine(
         handle: Long, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float,
         expectedText: String, newText: String, fontHandle: Long, fontSizePt: Float,
         color: Int, matrix: FloatArray?, forceReplace: Boolean,
+        boldDelta: Int, italicDelta: Int,
     ): Int
 
     override suspend fun open(uri: Uri, pfd: ParcelFileDescriptor): Result<EditingHandle> = withContext(Dispatchers.IO) {
@@ -280,6 +308,17 @@ class PdfEditingEngineImpl private constructor(private val context: Context) : P
         nativeLineFontSize(handle.ptr, pageIndex, left, top, right, bottom)
     }
 
+    override suspend fun lineFillColor(
+        handle: EditingHandle,
+        pageIndex: Int,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+    ): Int = withContext(Dispatchers.IO) {
+        nativeLineFillColor(handle.ptr, pageIndex, left, top, right, bottom)
+    }
+
     /** Trivial PDFium call proving symbols resolve; used by the self-test screen. */
     override suspend fun pdfiumTest(): String = withContext(Dispatchers.IO) {
         nativePdfiumTest()
@@ -299,11 +338,14 @@ class PdfEditingEngineImpl private constructor(private val context: Context) : P
         color: Int,
         matrix: FloatArray?,
         forceReplace: Boolean,
+        boldDelta: Int,
+        italicDelta: Int,
     ): LineEditOutcome = withContext(Dispatchers.IO) {
         LineEditOutcome.fromCode(
             nativeEditLine(
                 handle.ptr, pageIndex, left, top, right, bottom,
                 expectedText, newText, fontHandle.ptr, fontSizePt, color, matrix, forceReplace,
+                boldDelta, italicDelta,
             ),
         )
     }

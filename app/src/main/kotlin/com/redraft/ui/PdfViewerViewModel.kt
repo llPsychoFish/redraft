@@ -97,6 +97,22 @@ data class EditCommand(
     val originalFontSizePt: Float = 0f,
     /** The line's original ARGB colour, restored by undo. */
     val originalColor: Int = 0,
+    /**
+     * True when Apply recreated the line's text object with [fontAsset] (a size
+     * or bold/italic change). Undo/redo must recreate it again: the in-place
+     * text path cannot take a bundled face off an object.
+     */
+    val replaced: Boolean = false,
+    /** Bundled font asset the recreated object uses, reused by undo. */
+    val fontAsset: String? = null,
+    /**
+     * Synthetic bold applied to the line: `1` added it, `0` left the line
+     * alone. Undo/redo replay the opposite delta, so the line keeps the PDF's
+     * own embedded font in both directions.
+     */
+    val boldDelta: Int = 0,
+    /** Synthetic italic applied to the line, as [boldDelta]. */
+    val italicDelta: Int = 0,
 ) {
     fun inverse(): EditCommand = copy(
         oldText = newText,
@@ -105,8 +121,16 @@ data class EditCommand(
         newFontName = oldFontName,
         // Undo restores the look the line had before the edit.
         fontSizePt = originalFontSizePt,
-        color = originalColor,
+        // A text-only edit never touched the colour: leave it alone on undo.
+        color = if (color != 0) originalColor else 0,
         matrix = null,
+        // Undo recreates an object Apply recreated (a size change or the bundled
+        // fallback) in the same family's regular weight.
+        fontAsset = if (replaced) bundledAsset(fontAsset, bold = false, italic = false) else null,
+        // Add and remove are exact opposites, so undo of a bold/italic change
+        // takes the style off the same object instead of replacing its font.
+        boldDelta = -boldDelta,
+        italicDelta = -italicDelta,
     )
 }
 
@@ -261,13 +285,28 @@ private fun selectBundledFont(analysis: FontAnalysis): String {
         baseName.contains("Courier", true) || baseName.contains("Mono", true) -> "LiberationMono"
         else -> "LiberationSans"
     }
-    // Asset stems are LiberationSans-Regular/-Bold/-Italic/-BoldItalic; a bare
-    // "LiberationSans" never matched a bundled file.
+    return bundledAsset(family, analysis.bold, analysis.italic)
+}
+
+/**
+ * The bundled family an asset belongs to: "LiberationSerif-Bold" →
+ * "LiberationSerif". A null asset keeps the app's default family.
+ */
+private fun bundledFamily(asset: String?): String =
+    asset?.substringBeforeLast('-')?.takeIf { it.isNotBlank() } ?: "LiberationSans"
+
+/**
+ * The bundled asset stem for a family at the requested weight. Asset stems are
+ * LiberationSans-Regular/-Bold/-Italic/-BoldItalic; a bare "LiberationSans"
+ * never matched a bundled file.
+ */
+private fun bundledAsset(family: String?, bold: Boolean, italic: Boolean): String {
+    val base = bundledFamily(family)
     return when {
-        analysis.bold && analysis.italic -> "$family-BoldItalic"
-        analysis.bold -> "$family-Bold"
-        analysis.italic -> "$family-Italic"
-        else -> "$family-Regular"
+        bold && italic -> "$base-BoldItalic"
+        bold -> "$base-Bold"
+        italic -> "$base-Italic"
+        else -> "$base-Regular"
     }
 }
 
@@ -1143,11 +1182,28 @@ class PdfViewerViewModel(
         val canApply = objects > 0 &&
             fallbackDecision != FontFallbackDecision.UNSUPPORTED_CHARS
 
+        // PDFium knows the line's real fill colour; the text extraction never
+        // supplies one (the binding exposes no fill colour). Reading it here is
+        // what makes the colour swatches start on the page's own colour, and
+        // what undo restores instead of assuming black.
+        val nativeColor = if (handle != null && engine != null) {
+            runCatching {
+                engine.lineFillColor(
+                    handle, selection.pageIndex,
+                    editRect.minX, editRect.minY, editRect.maxX, editRect.maxY,
+                )
+            }.getOrDefault(0)
+        } else {
+            0
+        }
+        val lineTextColor = if ((nativeColor ushr 24) != 0) nativeColor
+        else fragment.style.fillColor ?: 0xFF000000.toInt()
+
         _editorState.value = EditorPanelState(
             originalText = originalText,
             draftText = originalText,
             fontSizePt = editorFontSizePt,
-            textColor = fragment.style.fillColor ?: 0xFF000000.toInt(),
+            textColor = lineTextColor,
             lineObjectCount = objects,
             fontChangeNotice = fontChangeNotice,
             lengthWarning = false,
@@ -1199,16 +1255,28 @@ class PdfViewerViewModel(
             )
             return
         }
-        val newFontName = when (fallbackDecision) {
-            FontFallbackDecision.USE_BUNDLED_FALLBACK -> selectBundledFont(fontAnalysis)
-            else -> fontName
-        }
-
-        // Formatting changes (size/bold/italic/colour) force a replacement object.
+        // Only a size or bold/italic change needs a new text object, because it
+        // needs a bundled font. Colour is written onto the existing object, so a
+        // colour change keeps the line's embedded font (and undo really can put
+        // the colour back).
         val sizeChanged = editor.effectiveFontSizePt != editor.fontSizePt
         val colorChanged = editor.effectiveColor != editor.textColor
-        val formattingChanged =
-            sizeChanged || editor.selectedBold || editor.selectedItalic || colorChanged
+        // Styling never swaps the line's font: a size change recreates the
+        // object with its own embedded font at the new size, and bold/italic are
+        // drawn onto that same object (a fill+stroke and a matrix shear).
+        // Recreating the line in a bundled Liberation face is what replaced the
+        // typeface the PDF came with on every bold or italic Apply.
+        val replaceObject = sizeChanged ||
+            fallbackDecision == FontFallbackDecision.USE_BUNDLED_FALLBACK
+        val fontAsset = if (fallbackDecision == FontFallbackDecision.USE_BUNDLED_FALLBACK) {
+            selectBundledFont(fontAnalysis)
+        } else {
+            null
+        }
+        // Synthetic style deltas: +1 adds the style, 0 leaves the line alone.
+        val boldDelta = if (editor.selectedBold) 1 else 0
+        val italicDelta = if (editor.selectedItalic) 1 else 0
+        val newFontName = fontAsset ?: fontName
 
         // Overrides are opt-in: 0 size and alpha-0 colour mean "keep what the
         // original text object has". Nothing here moves the object, so the
@@ -1230,25 +1298,20 @@ class PdfViewerViewModel(
                 // Expand with the object's own size, matching openEditorForSelection.
                 val rect = expandedEditRect(line, nativeSizeForRect)
                 val totalStart = clock()
-                val fontHandle = when {
-                    fallbackDecision == FontFallbackDecision.USE_BUNDLED_FALLBACK -> {
-                        fontCache.getOrPut(newFontName) {
-                            engine.loadBundledFont(handle, newFontName, fontAnalysis.bold, fontAnalysis.italic)
-                        }
+                // A bundled face is loaded only when the line's own font cannot
+                // encode the new text. Everything else passes 0, which keeps the
+                // object's embedded font (the PDF's own typeface).
+                val fontHandle = if (fontAsset != null) {
+                    fontCache.getOrPut(fontAsset) {
+                        engine.loadBundledFont(
+                            handle,
+                            fontAsset,
+                            fontAsset.contains("Bold"),
+                            fontAsset.contains("Italic"),
+                        )
                     }
-                    formattingChanged -> {
-                        // User changed bold/italic: load the appropriate bundled font.
-                        val bundleFontName = when {
-                            editor.selectedBold && editor.selectedItalic -> "LiberationSans-BoldItalic"
-                            editor.selectedBold -> "LiberationSans-Bold"
-                            editor.selectedItalic -> "LiberationSans-Italic"
-                            else -> "LiberationSans-Regular"
-                        }
-                        fontCache.getOrPut(bundleFontName) {
-                            engine.loadBundledFont(handle, bundleFontName, editor.selectedBold, editor.selectedItalic)
-                        }
-                    }
-                    else -> FontHandle(0)
+                } else {
+                    FontHandle(0)
                 }
 
                 val count = engine.lineObjectCount(
@@ -1260,7 +1323,7 @@ class PdfViewerViewModel(
                 )
                 Log.d(
                     TAG_EDIT,
-                    "apply: path=${if (formattingChanged) "replacement" else "in-place"} " +
+                    "apply: path=${if (replaceObject) "replacement" else "in-place"} " +
                         "size=${if (sizeOverride > 0f) "${sizeOverride}pt (user)" else "original"} " +
                         "colour=${if (colorOverride != 0) "0x${Integer.toHexString(colorOverride)} (user)" else "original"} " +
                         "matrix=original",
@@ -1269,7 +1332,7 @@ class PdfViewerViewModel(
                     failEdit(
                         com.redraft.ui.viewer.EditorEditFailure.TARGET_NOT_FOUND,
                         "no text objects on the line",
-                        path = if (formattingChanged) "replacement" else "in-place",
+                        path = if (replaceObject) "replacement" else "in-place",
                         editorText = newText,
                         fontName = newFontName,
                         fontSize = if (sizeOverride > 0f) sizeOverride else null,
@@ -1292,6 +1355,10 @@ class PdfViewerViewModel(
                     matrix = null,
                     originalFontSizePt = editor.fontSizePt,
                     originalColor = editor.textColor,
+                    replaced = replaceObject,
+                    fontAsset = fontAsset,
+                    boldDelta = boldDelta,
+                    italicDelta = italicDelta,
                 )
 
                 val editLineStart = clock()
@@ -1308,12 +1375,14 @@ class PdfViewerViewModel(
                     fontSizePt = sizeOverride,
                     color = colorOverride,
                     matrix = cmd.matrix,
-                    forceReplace = formattingChanged,
+                    forceReplace = replaceObject,
+                    boldDelta = boldDelta,
+                    italicDelta = italicDelta,
                 )
                 val editLineMs = clock() - editLineStart
                 Log.d(TAG_EDIT, "apply: editLine -> $outcome")
                 Log.d(TAG_EDIT, "step=apply:editLine elapsed=${editLineMs}ms")
-                val path = if (formattingChanged) "replacement" else "in-place"
+                val path = if (replaceObject) "replacement" else "in-place"
                 when (outcome) {
                     com.redraft.pdfedit.LineEditOutcome.OK -> Unit
                     com.redraft.pdfedit.LineEditOutcome.NO_OBJECTS -> {
@@ -1378,7 +1447,7 @@ class PdfViewerViewModel(
                     failEdit(
                         com.redraft.ui.viewer.EditorEditFailure.SAVE_FAILED,
                         "saveAsCopy returned false",
-                        path = if (formattingChanged) "replacement" else "in-place",
+                        path = if (replaceObject) "replacement" else "in-place",
                         editorText = newText,
                         fontName = newFontName,
                         fontSize = if (sizeOverride > 0f) sizeOverride else null,
@@ -1420,7 +1489,7 @@ class PdfViewerViewModel(
                     failEdit(
                         com.redraft.ui.viewer.EditorEditFailure.SAVE_FAILED,
                         reopenError.message ?: reopenError::class.simpleName,
-                        path = if (formattingChanged) "replacement" else "in-place",
+                        path = if (replaceObject) "replacement" else "in-place",
                         editorText = newText,
                         fontName = newFontName,
                         fontSize = if (sizeOverride > 0f) sizeOverride else null,
@@ -1444,7 +1513,7 @@ class PdfViewerViewModel(
                     failEdit(
                         com.redraft.ui.viewer.EditorEditFailure.RERENDER_FAILED,
                         "page did not re-render within timeout",
-                        path = if (formattingChanged) "replacement" else "in-place",
+                        path = if (replaceObject) "replacement" else "in-place",
                         editorText = newText,
                         fontName = newFontName,
                         fontSize = if (sizeOverride > 0f) sizeOverride else null,
@@ -1469,7 +1538,7 @@ class PdfViewerViewModel(
                 failEdit(
                     com.redraft.ui.viewer.EditorEditFailure.GENERIC,
                     e.message ?: e::class.simpleName,
-                    path = if (formattingChanged) "replacement" else "in-place",
+                    path = if (replaceObject) "replacement" else "in-place",
                     editorText = newText,
                     fontName = newFontName,
                     fontSize = if (sizeOverride > 0f) sizeOverride else null,
@@ -1543,24 +1612,28 @@ class PdfViewerViewModel(
         val handle = editingHandle ?: throw IllegalStateException("no editing handle")
         val engine = editingEngine ?: throw IllegalStateException("no editing engine")
         val rect = cmd.baselineRect
-        val fontHandle = if (cmd.newFontName.startsWith("Liberation")) {
-            fontCache.getOrPut(cmd.newFontName) {
+        // A command that recreated the object keeps recreating it: FPDFText_SetText
+        // can neither take a bundled face off an object nor change its size. Every
+        // other undo/redo (text and colour) edits in place, so the line keeps the
+        // embedded font it started with.
+        val fontHandle = cmd.fontAsset?.let { asset ->
+            fontCache.getOrPut(asset) {
                 engine.loadBundledFont(
                     handle,
-                    cmd.newFontName,
-                    cmd.newFontName.contains("Bold"),
-                    cmd.newFontName.contains("Italic"),
+                    asset,
+                    asset.contains("Bold"),
+                    asset.contains("Italic"),
                 )
             }
-        } else {
-            FontHandle(0)
-        }
+        } ?: FontHandle(0)
 
         val outcome = engine.editLine(
             handle, cmd.pageIndex,
             rect.minX, rect.minY, rect.maxX, rect.maxY,
             cmd.oldText, cmd.newText, fontHandle, cmd.fontSizePt, cmd.color, cmd.matrix,
-            forceReplace = cmd.newFontName.startsWith("Liberation"),
+            forceReplace = cmd.replaced,
+            boldDelta = cmd.boldDelta,
+            italicDelta = cmd.italicDelta,
         )
         Log.d(TAG_EDIT, "undo/redo: editLine -> $outcome")
         if (outcome != com.redraft.pdfedit.LineEditOutcome.OK) {

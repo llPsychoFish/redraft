@@ -16,7 +16,7 @@ Redraft ships as five vertical MVP phases: first a working SAF-opened PDFium vie
 - [x] **Phase 1: Foundation & Viewer** - Project scaffold, PDFium integration, SAF open + recent files, lazy-paged Compose viewer with pinch-zoom and LRU bitmap cache
 - [x] **Phase 01.1: UI, Settings & Release Prep** (INSERTED) - Branded theme, settings/About/Support screens, app identity, signed v0.1.0 release (detour before Phase 2) (completed 2026-10-25)
 - [x] **Phase 2: Selection & Hit-Testing** - Tap resolves to real PDFium objects; bbox overlays; logical block merging for fragmented text runs
-- [ ] **Phase 3: Text Editing MVP** - Inline editor, commit + re-render, undo/redo command stack, font-subset fallback (the core value)
+- [x] **Phase 3: Text Editing MVP** - Inline editor, commit + re-render, undo/redo command stack, font-subset fallback (the core value) (completed 2026-12-03)
 - [ ] **Phase 4: Image & Object Editing** - Image select/move/resize/delete/replace; text move/delete
 - [ ] **Phase 5: Save & Hardening** - Save-as-copy with content-stream regeneration, undo-stack checkpointing, graceful error handling
 
@@ -182,7 +182,7 @@ Plans:
   3. Editing to include characters missing from a subset font falls back to a bundled font on the affected object — no corrupted/blank glyphs
   4. Heavily fragmented text remains editable at run level without corrupting neighboring content
 
-**Plans**: 7
+**Plans**: 7/7 plans executed
 
 Plans:
 **Wave 1**
@@ -199,19 +199,19 @@ Plans:
 
 **Wave 4** *(blocked on Wave 3 completion)*
 
-- [ ] 03-04-PLAN.md — Gap 1: first Apply shows the new page immediately; store bitmap before bumping the render version
+- [x] 03-04-PLAN.md — Gap 1: first Apply shows the new page immediately; store bitmap before bumping the render version
 
 **Wave 5** *(blocked on Wave 4 completion)*
 
-- [ ] 03-05-PLAN.md — Gap 2: hit-test tie-break ranks by normalized vertical closeness, not line width
+- [x] 03-05-PLAN.md — Gap 2: hit-test tie-break ranks by normalized vertical closeness, not line width
 
 **Wave 6** *(blocked on Wave 5 completion)*
 
-- [ ] 03-06-PLAN.md — Gap 3: per-step Apply timings; stop refetching unedited page geometry
+- [x] 03-06-PLAN.md — Gap 3: per-step Apply timings; stop refetching unedited page geometry
 
 **Wave 7** *(blocked on Wave 6 completion)*
 
-- [ ] 03-07-PLAN.md — Gap 4: Edit-mode top bar fits 360 dp with an overflow menu; final phone-checklist gate
+- [x] 03-07-PLAN.md — Gap 4: Edit-mode top bar fits 360 dp with an overflow menu; final phone-checklist gate
 
 ### Phase 4: Image & Object Editing
 
@@ -264,6 +264,6 @@ Phases execute in numeric order: 1 → 01.1 → 2 → 3 → 4 → 5
 | 1. Foundation & Viewer | 14/14 | Complete    | 2026-10-20 |
 | 01.1. UI, Settings & Release Prep | 8/8 | Complete    | 2026-10-25 |
 | 2. Selection & Hit-Testing | 5/5 | Complete    | 2026-11-30 |
-| 3. Text Editing MVP | 3/7 | In Progress | - |
+| 3. Text Editing MVP | 7/7 | Complete | 2026-12-03 |
 | 4. Image & Object Editing | 0/2 | Not started | - |
 | 5. Save & Hardening | 0/2 | Not started | - |

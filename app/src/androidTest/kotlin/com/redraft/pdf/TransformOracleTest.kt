@@ -3,7 +3,6 @@ package com.redraft.pdf
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.redraft.pdfcore.PdfPageGeometry
-import com.redraft.pdfcore.PdfRect
 import com.redraft.pdfcore.PdfViewportTransform
 import com.redraft.pdfcore.ScreenPoint
 import com.redraft.pdfcore.ViewportState
@@ -64,18 +63,23 @@ class TransformOracleTest {
                         rotationIndex == expectedRotationIndex,
                     )
 
-                    // The same geometry rule the viewer uses: the UNROTATED CropBox
-                    // plus the coerced index. The transform is the only rotation
-                    // authority, so its rendered size is the unrotated base size.
-                    val geometry = PdfPageGeometry(
+                    // The same geometry rule the viewer uses: PdfPageGeometry.build
+                    // normalises the binding's positional boxes, honours the
+                    // (-1,-1,-1,-1) "no CropBox" sentinel by falling back to the
+                    // MediaBox, and coerces the rotation index. Building the rect by
+                    // hand here used the sentinel as a real box, which made the
+                    // dimensions zero and produced NaN. The transform is the only
+                    // rotation authority, so its rendered size is the base size.
+                    val mediaBox = page.getPageMediaBox()
+                    val geometry = PdfPageGeometry.build(
                         pageIndex = 0,
-                        cropBox = PdfRect(
-                            minX = minOf(cropBox.left, cropBox.right),
-                            minY = minOf(cropBox.top, cropBox.bottom),
-                            maxX = maxOf(cropBox.left, cropBox.right),
-                            maxY = maxOf(cropBox.top, cropBox.bottom),
+                        cropValues = floatArrayOf(
+                            cropBox.left, cropBox.top, cropBox.right, cropBox.bottom,
                         ),
-                        rotationIndex = rotationIndex.coerceIn(0, 3),
+                        mediaValues = floatArrayOf(
+                            mediaBox.left, mediaBox.top, mediaBox.right, mediaBox.bottom,
+                        ),
+                        rawRotation = rotationIndex,
                     )
                     val base = geometry.slotBaseSizePx(geometry.displayWidthPt.roundToInt())
                     val transform = PdfViewportTransform(
@@ -102,18 +106,28 @@ class TransformOracleTest {
                             viewport = ViewportState(zoom = 1f, panX = 0f, panY = 0f),
                         )
 
+                        // PDFium bakes the page's own /Rotate into its page
+                        // matrix, so the `rotate` argument is the EXTRA rotation
+                        // the caller applied while rendering — 0 here, exactly as
+                        // FPDF_RenderPageBitmap is called. Passing the page's
+                        // rotation index again rotated the page twice and made
+                        // the 90/270 probes disagree with production.
                         val pdfiumPt = page.mapDeviceCoordsToPage(
                             startX = 0,
                             startY = 0,
                             sizeX = display.widthPx,
                             sizeY = display.heightPx,
-                            rotate = rotationIndex,
+                            rotate = 0,
                             deviceX = deviceX,
                             deviceY = deviceY,
                         )
 
-                        val expectedX = pdfiumPt.x + geometry.cropBox.minX
-                        val expectedY = pdfiumPt.y + geometry.cropBox.minY
+                        // PDFium already returns absolute page coordinates: its
+                        // inverse page matrix adds the CropBox origin back, so a
+                        // second `+ cropOrigin` double-counted the 36 pt offset
+                        // and only showed up on the cropbox fixture.
+                        val expectedX = pdfiumPt.x
+                        val expectedY = pdfiumPt.y
 
                         assertTrue(
                             "$assetName ($label): X mismatch — ours=${ourPdf.x}, pdfium+crop=$expectedX",

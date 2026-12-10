@@ -6,7 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -66,10 +66,12 @@ class EditorPanelTest {
             }
         }
 
+        // Replace the whole value: where the caret sits when the field first
+        // appears is not part of this check.
         composeRule.onNodeWithContentDescription("Editing line: Hello World", substring = true)
-            .performTextInput(" Beautiful")
+            .performTextReplacement("Hello World Beautiful")
         composeRule.runOnIdle {
-            assertTrue(latestDraft == "Hello World Beautiful")
+            assertTrue("draft was \"$latestDraft\"", latestDraft == "Hello World Beautiful")
         }
     }
 

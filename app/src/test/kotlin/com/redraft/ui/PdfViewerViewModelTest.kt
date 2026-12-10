@@ -127,6 +127,14 @@ class PdfViewerViewModelTest {
         var lineObjectCount = 1
         var lineText = ""
         var lineFontSize = 0f
+        var lineFillColorValue = 0
+        /** The [editLine] forceReplace flag of the last call. */
+        var lastForceReplace: Boolean? = null
+        /** The synthetic bold/italic deltas of the last [editLine]. */
+        var lastBoldDelta = 0
+        var lastItalicDelta = 0
+        /** Font names passed to [loadBundledFont], in call order. */
+        val bundledFontCalls = mutableListOf<String>()
         var editLineOutcome = com.redraft.pdfedit.LineEditOutcome.OK
         var saveAsCopyResult = true
 
@@ -142,16 +150,23 @@ class PdfViewerViewModelTest {
         override suspend fun lineText(handle: EditingHandle, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float): String = lineText
         override suspend fun lineObjectCount(handle: EditingHandle, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float): Int = lineObjectCount
         override suspend fun lineFontSize(handle: EditingHandle, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float): Float = lineFontSize
+        override suspend fun lineFillColor(handle: EditingHandle, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float): Int = lineFillColorValue
         override suspend fun pdfiumTest(): String = "ok"
-        override suspend fun editLine(handle: EditingHandle, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float, expectedText: String, newText: String, fontHandle: FontHandle, fontSizePt: Float, color: Int, matrix: FloatArray?, forceReplace: Boolean): com.redraft.pdfedit.LineEditOutcome {
+        override suspend fun editLine(handle: EditingHandle, pageIndex: Int, left: Float, top: Float, right: Float, bottom: Float, expectedText: String, newText: String, fontHandle: FontHandle, fontSizePt: Float, color: Int, matrix: FloatArray?, forceReplace: Boolean, boldDelta: Int, italicDelta: Int): com.redraft.pdfedit.LineEditOutcome {
             editLineCalls += Triple(pageIndex, expectedText, newText)
             lastFontSizePt = fontSizePt
             lastColor = color
             lastMatrix = matrix
+            lastForceReplace = forceReplace
+            lastBoldDelta = boldDelta
+            lastItalicDelta = italicDelta
             return editLineOutcome
         }
         override suspend fun saveAsCopy(handle: EditingHandle, destPath: String): Boolean = saveAsCopyResult
-        override suspend fun loadBundledFont(handle: EditingHandle, fontName: String, bold: Boolean, italic: Boolean): FontHandle = FontHandle(0)
+        override suspend fun loadBundledFont(handle: EditingHandle, fontName: String, bold: Boolean, italic: Boolean): FontHandle {
+            bundledFontCalls += fontName
+            return FontHandle(0)
+        }
         override suspend fun getTextObjectCount(handle: EditingHandle, pageIndex: Int): Int = 0
         override suspend fun getTextObjectCharCount(handle: EditingHandle, pageIndex: Int, objectIndex: Int): Int = 0
     }
@@ -1057,6 +1072,150 @@ class PdfViewerViewModelTest {
         assertNull(
             "a null matrix tells native to reuse the object's own origin",
             engine.lastMatrix,
+        )
+    }
+
+    @Test
+    fun a_colour_change_is_applied_in_place_and_undo_restores_the_colour() = runTest(dispatcher) {
+        val engine = FakeEditingEngine().apply { lineFillColorValue = 0xFF112233.toInt() }
+        val vm = viewModel(
+            recents = FakeRecents(),
+            opener = { Result.success(FakeHandle(1, "doc", mutableListOf())) },
+            extractor = { _, _ -> PageTextLayout.Ready(textLayout()) },
+            engine = engine,
+        )
+        vm.open("uri")
+        advanceUntilIdle()
+        vm.setEditMode(true)
+        vm.updateSelection(selectionFor("H"))
+        vm.attachEditingSessionForTest(engine, EditingHandle(1))
+        vm.onEditText()
+        advanceUntilIdle()
+
+        val opened = vm.editorState.value!!
+        assertEquals(
+            "the editor starts from the page's own colour, not black",
+            0xFF112233.toInt(),
+            opened.textColor,
+        )
+
+        val red = 0xFFFF0000.toInt()
+        vm.updateEditorState(opened.copy(selectedColor = red))
+        assertTrue("a colour change can be applied", vm.editorState.value!!.canApply)
+
+        vm.onApplyEdit(opened.draftText)
+        advanceUntilIdle()
+
+        assertEquals(
+            "a colour change must edit the object in place",
+            false,
+            engine.lastForceReplace,
+        )
+        assertEquals(red, engine.lastColor)
+        assertTrue(
+            "a colour change must not load a bundled font",
+            engine.bundledFontCalls.isEmpty(),
+        )
+        assertEquals(1, vm.pastCommands.value.size)
+
+        vm.onUndo()
+        advanceUntilIdle()
+
+        assertEquals("undo edits the colour in place too", false, engine.lastForceReplace)
+        assertEquals(
+            "undo restores the colour the page had",
+            0xFF112233.toInt(),
+            engine.lastColor,
+        )
+    }
+
+    @Test
+    fun a_bold_change_keeps_the_pdf_font_and_undo_removes_the_bold() = runTest(dispatcher) {
+        val engine = FakeEditingEngine()
+        val vm = viewModel(
+            recents = FakeRecents(),
+            opener = { Result.success(FakeHandle(1, "doc", mutableListOf())) },
+            extractor = { _, _ -> PageTextLayout.Ready(textLayout()) },
+            engine = engine,
+        )
+        vm.open("uri")
+        advanceUntilIdle()
+        vm.setEditMode(true)
+        vm.updateSelection(selectionFor("H"))
+        vm.attachEditingSessionForTest(engine, EditingHandle(1))
+        vm.onEditText()
+        advanceUntilIdle()
+
+        val opened = vm.editorState.value!!
+        vm.updateEditorState(opened.copy(selectedBold = true))
+        assertTrue("a bold change can be applied", vm.editorState.value!!.canApply)
+
+        vm.onApplyEdit(opened.draftText)
+        advanceUntilIdle()
+
+        assertEquals(
+            "bold must be drawn onto the line's own text object, not a new one",
+            false,
+            engine.lastForceReplace,
+        )
+        assertEquals("bold is a synthetic +1 style delta", 1, engine.lastBoldDelta)
+        assertTrue(
+            "a bold change must keep the PDF's embedded font",
+            engine.bundledFontCalls.isEmpty(),
+        )
+
+        vm.onUndo()
+        advanceUntilIdle()
+
+        assertEquals("undo takes the style off the same object", false, engine.lastForceReplace)
+        assertEquals("undo replays the opposite delta", -1, engine.lastBoldDelta)
+        assertTrue(
+            "undo must not load a bundled font either",
+            engine.bundledFontCalls.isEmpty(),
+        )
+    }
+
+    @Test
+    fun an_italic_change_keeps_the_pdf_font_and_undo_removes_the_italic() = runTest(dispatcher) {
+        val engine = FakeEditingEngine()
+        val vm = viewModel(
+            recents = FakeRecents(),
+            opener = { Result.success(FakeHandle(1, "doc", mutableListOf())) },
+            extractor = { _, _ -> PageTextLayout.Ready(textLayout()) },
+            engine = engine,
+        )
+        vm.open("uri")
+        advanceUntilIdle()
+        vm.setEditMode(true)
+        vm.updateSelection(selectionFor("H"))
+        vm.attachEditingSessionForTest(engine, EditingHandle(1))
+        vm.onEditText()
+        advanceUntilIdle()
+
+        val opened = vm.editorState.value!!
+        vm.updateEditorState(opened.copy(selectedItalic = true))
+
+        vm.onApplyEdit(opened.draftText)
+        advanceUntilIdle()
+
+        assertEquals(
+            "italic must be sheared onto the line's own text object",
+            false,
+            engine.lastForceReplace,
+        )
+        assertEquals("italic is a synthetic +1 style delta", 1, engine.lastItalicDelta)
+        assertTrue(
+            "an italic change must keep the PDF's embedded font",
+            engine.bundledFontCalls.isEmpty(),
+        )
+
+        vm.onUndo()
+        advanceUntilIdle()
+
+        assertEquals("undo replays the opposite italic delta", -1, engine.lastItalicDelta)
+        assertTrue(
+            "undo must not load a bundled font",
+            engine.bundledFontCalls.isEmpty(),
         )
     }
 

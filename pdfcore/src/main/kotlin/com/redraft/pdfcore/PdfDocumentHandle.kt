@@ -83,14 +83,18 @@ class PdfDocumentHandle private constructor(
         require(index in 0 until pageCount()) { "Page index $index out of bounds" }
         val page = document.openPage(index)
             ?: error("PDFium could not open page $index")
+        // High zoom buckets can ask for more pixels than Android will draw.
+        // Clamp once, here, so every caller (page items, edit re-render,
+        // thumbnails) is safe; the page is drawn scaled to its slot anyway.
+        val renderSize = clampRenderSize(targetWidthPx, targetHeightPx)
         return page.use {
-            val bitmap = Bitmap.createBitmap(targetWidthPx, targetHeightPx, Bitmap.Config.ARGB_8888)
+            val bitmap = Bitmap.createBitmap(renderSize.widthPx, renderSize.heightPx, Bitmap.Config.ARGB_8888)
             it.renderPageBitmap(
                 bitmap = bitmap,
                 startX = 0,
                 startY = 0,
-                drawSizeX = targetWidthPx,
-                drawSizeY = targetHeightPx,
+                drawSizeX = renderSize.widthPx,
+                drawSizeY = renderSize.heightPx,
                 renderAnnot = false,
                 textMask = false,
                 canvasColor = background,

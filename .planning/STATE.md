@@ -2,18 +2,18 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-current_phase: 03
-current_phase_name: Text Editing MVP
+current_phase: 04
+current_phase_name: Image & Object Editing
 status: executing
-stopped_at: Phase 03 UI-SPEC approved
-last_updated: "2026-12-01T15:59:32.368Z"
-last_activity: 2026-11-30
-last_activity_desc: Phase 02 complete, transitioned to Phase 03
+stopped_at: Phase 03 complete, transitioned to Phase 04
+last_updated: "2026-12-03T15:06:00Z"
+last_activity: 2026-12-03
+last_activity_desc: Phase 03 UAT passed 8/8, transitioned to Phase 04
 progress:
   total_phases: 4
   completed_phases: 4
   total_plans: 34
-  completed_plans: 30
+  completed_plans: 34
 state_head: 9fad27d4f64d15d75513ecd8d886ed05db0c487d
 ---
 
@@ -24,16 +24,16 @@ state_head: 9fad27d4f64d15d75513ecd8d886ed05db0c487d
 See: .planning/PROJECT.md (updated 2026-11-30)
 
 **Core value:** Editing existing PDF content must actually work — true content editing inside PDFs, not annotation.
-**Current focus:** Phase 03 — text-editing-mvp
+**Current focus:** Phase 04 — image-object-editing
 
 ## Current Position
 
-Phase: 03 — Text Editing MVP
+Phase: 04 — Image & Object Editing
 Plan: Not started
 Status: Ready to execute
-Last activity: 2026-11-30 — Phase 02 complete, transitioned to Phase 03
+Last activity: 2026-12-03 — Phase 03 on-device UAT passed 8/8, transitioned to Phase 04
 
-Progress: [██████████] 100% - Phases 1, 01.1, 2 complete; Phase 3 plan 1 done
+Progress: [██████████] 100% - Phases 1, 01.1, 2, 3 complete
 
 ## Performance Metrics
 
@@ -117,6 +117,9 @@ Recent decisions affecting current work:
 - [Phase 03]: Command stack rollback on failure: popAndExecute snapshots and restores stacks on exception
 - [Phase 03]: KeyboardOptions: Done action, Sentences capitalization, focusRequester on panel appear
 - [Phase 03]: String resources: all editor strings externalized, no hardcoded text
+- [Phase 03]: Bold/italic are synthetic styling on the line's own text object (fill+stroke, 0.21 matrix shear) so the PDF's embedded font survives; a size change recreates the object with its own embedded font
+- [Phase 03]: EditCommand stores the style delta (boldDelta/italicDelta) so undo replays the opposite operation instead of rewriting the original text
+- [Phase 03]: UAT 8/8 pass on device — text editing, undo/redo, subset fallback, rotation, 360 dp bar and double-tap all confirmed
 - [Phase ?]: Use AGP-supported -Pandroid.testInstrumentationRunnerArguments.class filter instead of unsupported --tests
 - [Phase ?]: Bracket PDFium glyph ink boxes against manifest origins instead of raw rect equality
 - [Phase ?]: Treat sidecar charRange as an inclusive window and trim trailing PDFium separators
@@ -164,6 +167,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-12-01T14:56:15.300Z
-Stopped at: Phase 03 UI-SPEC approved
-Resume file: .planning/phases/03-text-editing-mvp/03-UI-SPEC.md
+Last session: 2026-12-03T15:06:00Z
+Stopped at: Phase 03 verified on device (UAT 8/8), Phase 04 not started
+Resume file: .planning/phases/03-text-editing-mvp/03-UAT.md

@@ -126,7 +126,7 @@ int main(int argc, char** argv) {
 
     const int result = TextMutation::editLine(
         &doc, 0, l, b, r, t, expected, replacement,
-        nullptr, 0.0f, static_cast<int>(0xFF000000), nullptr, false);
+        nullptr, 0.0f, static_cast<int>(0xFF000000), nullptr, false, 0, 0);
     std::printf("editLine -> %d (0 = OK)\n", result);
     if (result != TextMutation::LINE_EDIT_OK) {
         std::printf("FAIL: the line could not be edited\n");
@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
     const int refused = TextMutation::editLine(
         &again, 0, l, b, r, t,
         u16("TOTALLY DIFFERENT LINE"), u16("X"),
-        nullptr, 0.0f, static_cast<int>(0xFF000000), nullptr, false);
+        nullptr, 0.0f, static_cast<int>(0xFF000000), nullptr, false, 0, 0);
     std::printf("refusal editLine -> %d (2 = text mismatch)\n", refused);
     if (refused != TextMutation::LINE_EDIT_TEXT_MISMATCH) {
         std::printf("FAIL: a mismatched line must be refused\n");
