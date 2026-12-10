@@ -16,6 +16,18 @@
 
 using EditingHandle = EditingDocument*;
 
+// PDFium keeps process-global state that page loads and font work read. The
+// renderer binding (libpdfiumandroid.so) initializes it, and also calls
+// FPDF_DestroyLibrary when its last document closes, so that global state can
+// disappear while this library is still in use; a later FPDF_LoadPage then
+// dereferences null and the process dies. A one-time init is not enough.
+// FPDF_InitLibraryWithConfig returns early while the library is initialized,
+// so re-asserting it at every native entry costs nothing and restores the
+// state the binding tore down.
+static void ensurePdfiumInitialized() {
+    FPDF_InitLibrary();
+}
+
 // JNI strings are UTF-16; take them as such instead of re-parsing modified UTF-8.
 static std::u16string jstringToUtf16(JNIEnv* env, jstring value) {
     if (!value) return {};
@@ -57,6 +69,8 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeOpen(
             return 0;
         }
 
+        ensurePdfiumInitialized();
+
         auto* document = new EditingDocument(static_cast<int>(rawFd),
                                              static_cast<long>(offset),
                                              resolvedLength);
@@ -76,6 +90,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeClose(
     JNIEnv*, jclass, jlong handle) {
     try {
+        ensurePdfiumInitialized();
         delete reinterpret_cast<EditingHandle>(handle);
     } catch (...) {
         LOG_W("nativeClose threw");
@@ -86,6 +101,7 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeSetText(
     JNIEnv* env, jclass, jlong handle, jint pageIndex, jint objectIndex, jstring newText) {
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document) return JNI_FALSE;
         const std::u16string text = jstringToUtf16(env, newText);
@@ -103,6 +119,7 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeReplaceTextObject(
     jstring newText, jlong fontHandle, jfloat fontSizePt, jint color, jfloatArray matrix) {
     jfloat* matrixValues = nullptr;
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document) return JNI_FALSE;
 
@@ -137,6 +154,7 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeSaveAsCopy(
     JNIEnv* env, jclass, jlong handle, jstring destPath) {
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document || !destPath) return JNI_FALSE;
         const char* path = env->GetStringUTFChars(destPath, nullptr);
@@ -155,6 +173,7 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeLoadBundledFont(
     JNIEnv* env, jclass, jlong handle, jstring fontName, jboolean, jboolean, jbyteArray fontData) {
     jbyte* data = nullptr;
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document || !fontData) return 0;
 
@@ -186,6 +205,7 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeGetTextObjectCount(
     JNIEnv*, jclass, jlong handle, jint pageIndex) {
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document) return 0;
         return TextMutation::getTextObjectCount(document, pageIndex);
@@ -198,6 +218,7 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeGetTextObjectCharCount(
     JNIEnv*, jclass, jlong handle, jint pageIndex, jint objectIndex) {
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document) return 0;
         return TextMutation::getTextObjectCharCount(document, pageIndex, objectIndex);
@@ -211,7 +232,7 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativePdfiumTest(
     JNIEnv* env, jclass) {
     try {
         // Trivial idempotent call: proves PDFium symbols resolve in this process.
-        FPDF_InitLibrary();
+        ensurePdfiumInitialized();
         return env->NewStringUTF("ok");
     } catch (...) {
         LOG_W("nativePdfiumTest threw");
@@ -224,6 +245,7 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeFindTextObject(
     JNIEnv* env, jclass, jlong handle, jint pageIndex,
     jfloat left, jfloat top, jfloat right, jfloat bottom, jstring text) {
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document) return -1;
         const std::u16string wanted = jstringToUtf16(env, text);
@@ -245,6 +267,7 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeLineText(
     JNIEnv* env, jclass, jlong handle, jint pageIndex,
     jfloat left, jfloat top, jfloat right, jfloat bottom) {
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document) return env->NewStringUTF("");
         const auto pieces = TextMutation::linePieces(document, pageIndex,
@@ -261,6 +284,7 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeLineObjectCount(
     JNIEnv*, jclass, jlong handle, jint pageIndex,
     jfloat left, jfloat top, jfloat right, jfloat bottom) {
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document) return 0;
         return static_cast<jint>(TextMutation::linePieces(document, pageIndex,
@@ -276,6 +300,7 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeLineFontSize(
     JNIEnv*, jclass, jlong handle, jint pageIndex,
     jfloat left, jfloat top, jfloat right, jfloat bottom) {
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document) return 0.0f;
         return static_cast<jfloat>(TextMutation::lineFontSize(document, pageIndex,
@@ -291,6 +316,7 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeLineFillColor(
     JNIEnv*, jclass, jlong handle, jint pageIndex,
     jfloat left, jfloat top, jfloat right, jfloat bottom) {
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document) return 0;
         return static_cast<jint>(TextMutation::lineFillColor(document, pageIndex,
@@ -310,6 +336,7 @@ Java_com_redraft_pdfedit_PdfEditingEngineImpl_nativeEditLine(
     jint boldDelta, jint italicDelta) {
     jfloat* matrixValues = nullptr;
     try {
+        ensurePdfiumInitialized();
         auto* document = reinterpret_cast<EditingHandle>(handle);
         if (!document) return TextMutation::LINE_EDIT_NO_OBJECTS;
 

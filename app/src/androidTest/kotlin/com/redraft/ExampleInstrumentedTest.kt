@@ -11,6 +11,9 @@ class ExampleInstrumentedTest {
     @Test
     fun useAppContext() {
         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-        assertEquals("com.redraft", appContext.packageName)
+        // The package name is the manifest applicationId (com.rhemnik.redraft),
+        // which is allowed to differ from the namespace (com.redraft). Compare
+        // against BuildConfig so the test tracks the manifest.
+        assertEquals(BuildConfig.APPLICATION_ID, appContext.packageName)
     }
 }

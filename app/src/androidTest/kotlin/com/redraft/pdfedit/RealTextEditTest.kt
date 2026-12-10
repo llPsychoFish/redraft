@@ -44,14 +44,16 @@ class RealTextEditTest {
         }
 
         try {
+            // Arguments after the page index are (left, lower y, right, upper y)
+            // in PDF space. Passed positionally so the box cannot be inverted.
             val objectIndex = engine.findTextObject(
-                handle = handle,
-                pageIndex = 0,
-                left = originalLine.rect.minX,
-                bottom = originalLine.rect.minY,
-                right = originalLine.rect.maxX,
-                top = originalLine.rect.maxY,
-                text = originalText,
+                handle,
+                0,
+                originalLine.rect.minX,
+                originalLine.rect.minY,
+                originalLine.rect.maxX,
+                originalLine.rect.maxY,
+                originalText,
             )
             assertTrue("exactly one text object must match the line", objectIndex >= 0)
 
@@ -80,7 +82,7 @@ class RealTextEditTest {
                 ?.chars
                 ?.joinToString("") { it.text }
                 .orEmpty()
-            assertTrue("the new word must be in the saved copy", text.contains("Raft"))
+            assertTrue("the new word must be in the saved copy, saved text was \"$text\"", text.contains("Raft"))
             assertFalse("the old word must be gone", text.contains("World"))
         } finally {
             reopened.close()
@@ -133,7 +135,7 @@ class RealTextEditTest {
                 ?.chars
                 ?.joinToString("") { it.text }
                 .orEmpty()
-            assertTrue("the fallback edit must survive the save", text.contains("Wörld"))
+            assertTrue("the fallback edit must survive the save, saved text was \"$text\"", text.contains("Wörld"))
         } finally {
             reopened.close()
         }
